@@ -385,7 +385,9 @@ final class KeyboardView: UIView {
     case .delete: "delete.left"
     case .returnKey: returnKey.symbol
     case .mic: V2TMark.name
-    case .space where spaceDictates: V2TMark.name
+    case .space where spaceDictates:
+      // Keep the compact mark beside a mic key or on a shorter space bar shared with address keys.
+      keyLayers["mic"] == nil && (layout.page != .letters || layout.field == .standard) ? V2TMark.wideName : V2TMark.name
     case .emoji: "face.smiling"
     case .nextKeyboard: "globe"
     case .dismiss: "keyboard.chevron.compact.down"
@@ -414,7 +416,10 @@ final class KeyboardView: UIView {
     let color = color.resolvedColor(with: traitCollection)
     let key = "\(symbol) \(size) \(color.description)"
     if let img = glyphs[key] { return img }
-    let img = symbol == V2TMark.name ? V2TMark.glyph(height: size, color: color) : Self.render(symbol, size: size, color: color)
+    let img = switch symbol {
+    case V2TMark.name, V2TMark.wideName: V2TMark.glyph(height: size, color: color, wide: symbol == V2TMark.wideName)
+    default: Self.render(symbol, size: size, color: color)
+    }
     glyphs[key] = img
     return img
   }

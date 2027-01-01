@@ -6,6 +6,7 @@ import UIKit
 enum V2TMark {
   /// Its name among the keys' SF Symbols.
   static let name = "v2t-mark"
+  static let wideName = "v2t-mark-wide"
   /// (x, y, height) of each bar in the logo's 72x72 box. The bars span x 12...60 and y 16...56.
   static let bars: [(CGFloat, CGFloat, CGFloat)] = [
     (12.00, 26.98, 18.03), (15.10, 23.91, 24.19), (18.20, 16.00, 40.00), (21.30, 23.73, 24.54),
@@ -17,13 +18,16 @@ enum V2TMark {
   /// The waveform `height` points tall in `color`; a template image when `color` is nil, so a button's tint
   /// colours it. Bars are thickened from the logo's 1.5 of 3.1 units to the stroke weight of the keyboard's
   /// regular-weight symbols.
-  static func glyph(height: CGFloat, color: UIColor? = nil) -> UIImage {
-    let s = height / 40, width = 48 * s + 2.2 * s
+  static func glyph(height: CGFloat, color: UIColor? = nil, wide: Bool = false) -> UIImage {
+    // The space-only guide shows a 52 × 16 pt mark with 2 pt bars. Spread the first and last
+    // bars (x 12 and 58.5 in the logo) to the edges without stretching their rounded ends.
+    let s = height / 40, w = wide ? 2 : 2.2 * s
+    let width = wide ? height * 3.25 : 48 * s + w
+    let xScale = wide ? (width - w) / 46.5 : s
     let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: height)).image { _ in
       (color ?? .black).setFill()
       for (x, y, h) in bars {
-        let w = 2.2 * s
-        UIBezierPath(roundedRect: CGRect(x: (x - 12) * s, y: (y - 16) * s, width: w, height: max(h * s, w)), cornerRadius: w / 2).fill()
+        UIBezierPath(roundedRect: CGRect(x: (x - 12) * xScale, y: (y - 16) * s, width: w, height: max(h * s, w)), cornerRadius: w / 2).fill()
       }
     }
     return color == nil ? image.withRenderingMode(.alwaysTemplate) : image

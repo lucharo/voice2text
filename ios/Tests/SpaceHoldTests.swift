@@ -54,6 +54,28 @@ import UIKit
     return f
   }
 
+  @Test func onlyTheFullSpaceBarWithoutAMicShowsTheWideWaveform() throws {
+    func markWidth() throws -> CGFloat {
+      let key = try #require(view.layout.keys.first { $0.action == .space })
+      let space = try #require(view.layer.sublayers?.first { $0.frame.contains(key.center) && $0.backgroundColor != nil })
+      let mark = try #require(space.sublayers?.first { !($0 is CATextLayer) && $0.contents != nil })
+      let image = try #require(mark.contents) as! CGImage
+      return CGFloat(image.width) / mark.contentsScale
+    }
+
+    #expect(try markWidth() == 52)  // the guide's 52 × 16 pt waveform
+    let regular = V2TMark.glyph(height: 16)
+    let compact = CGFloat(try #require(regular.cgImage).width) / regular.scale
+    for side in [MicKeyPlace.left, .right] {
+      view.setLayout(KeyboardLayout(width: 402, micKey: side))
+      #expect(try markWidth() == compact)
+    }
+    view.setLayout(KeyboardLayout(width: 320, micKey: .off, field: .email))
+    #expect(try markWidth() == compact)
+    view.setLayout(KeyboardLayout(width: 402, micKey: .off))
+    #expect(try markWidth() == 52)
+  }
+
   @Test func lettingGoOfAStillFingerIsATapOnTheMicKey() async throws {
     let f = try await hold()
     #expect(actions == [])
