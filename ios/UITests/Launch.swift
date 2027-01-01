@@ -20,3 +20,18 @@ extension XCUIApplication {
     open(URL(string: "v2t://dictate?request=\(Self.keyboardRequest)")!)
   }
 }
+
+extension XCTestCase {
+  /// A separate folder so the test can deny and restore writes while the app is open.
+  @MainActor func testFiles(for app: XCUIApplication) throws -> URL {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    addTeardownBlock {
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+      try FileManager.default.removeItem(at: dir)
+    }
+    app.launchEnvironment["V2T_TEST_FILES"] = dir.path
+    app.launchEnvironment["V2T_LAYOUT"] = "en"  // no iCloud
+    return dir
+  }
+}

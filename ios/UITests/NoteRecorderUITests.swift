@@ -27,6 +27,18 @@ import XCTest
     ].joined(separator: ",") + "]"
   }
 
+  func testUnreadableNotesAreNotShownAsEmpty() throws {
+    let dir = try testFiles(for: app)
+    let file = dir.appending(path: "notes.json")
+    try Data(seed.utf8).write(to: file)
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+    app.launch()
+    openTab(app, "Notes")
+    XCTAssertTrue(app.staticTexts["Couldn't open your notes."].waitForExistence(timeout: 5))
+    shot("notes-read")
+    XCTAssertFalse(app.staticTexts["No notes yet"].exists)
+  }
+
   private func record() {
     continueAfterFailure = false
     XCTAssertTrue(FileManager.default.fileExists(atPath: DictationUITests.fixture), "run ios/setup.sh to make the clip")
