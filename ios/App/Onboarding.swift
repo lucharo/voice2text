@@ -55,6 +55,8 @@ struct OnboardingView: View {
 
   @ViewBuilder private var setup: some View {
     let device = dictation.recommendation.deviceName
+    // A two-line Open Settings button can cover the instructions on a small phone.
+    let scrollButton = phone && step == .keyboard && typeSize.isAccessibilitySize
     VStack(alignment: .leading, spacing: 0) {
       HStack {
         Spacer()
@@ -73,6 +75,7 @@ struct OnboardingView: View {
           case .microphone: microphoneStep(device)
           case .speech: speech(device)
           }
+          if scrollButton { mainButton.padding(.bottom, 12) }
         }
         .padding(.horizontal, 24).padding(.top, 16)
         .frame(maxWidth: 560, alignment: .leading)
@@ -80,7 +83,12 @@ struct OnboardingView: View {
       }
       .scrollDismissesKeyboard(.interactively)
     }
-    .safeAreaInset(edge: .bottom) { mainButton.padding(.horizontal, 24).padding(.vertical, 12) }
+    .safeAreaInset(edge: .bottom) {
+      if !scrollButton {
+        mainButton.padding(.horizontal, 24).padding(.vertical, 12)
+          .background(phone ? Color(.systemBackground) : Color.clear)
+      }
+    }
     .background(Color(.systemBackground))
     .animation(.default, value: step)
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }

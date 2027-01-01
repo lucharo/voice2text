@@ -90,7 +90,12 @@ import XCTest
     XCTAssertTrue(instruction.waitForExistence(timeout: 5))
     reveal(instruction, in: app)
     XCTAssertTrue(instruction.isHittable)
+    let open = app.buttons["v2t.onboarding.next"]
+    XCTAssertLessThanOrEqual(instruction.frame.maxY, open.frame.minY)
     shot("large-access")
+    reveal(open, in: app)
+    XCTAssertTrue(open.isHittable)
+    shot("large-open")
   }
 
   func testSkipAndUnchangedContinueKeepBothAndTheSide() throws {

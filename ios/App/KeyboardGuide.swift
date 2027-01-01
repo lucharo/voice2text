@@ -132,6 +132,7 @@ struct KeyboardGuide: View {
 
   private var illustration: some View {
     let large = typeSize.isAccessibilitySize
+    let description = page == .dictate ? explanation + " If you see a mic below the keys, it’s Apple’s." : explanation
     let right = selection.keys(keeping: original).micOnRight && selection != .space
     return VStack(spacing: 0) {
       if page == .words {
@@ -149,7 +150,7 @@ struct KeyboardGuide: View {
         .overlay { marks(right: right) }
       if page == .dictate {
         if large {
-          Text(explanation + " The mic below the keys is Apple’s.").frame(maxWidth: .infinity, alignment: .leading)
+          Text(description).frame(maxWidth: .infinity, alignment: .leading)
         } else {
           HStack {
             if right { Spacer(minLength: 0) }
@@ -162,7 +163,7 @@ struct KeyboardGuide: View {
     }
     .font(.subheadline.weight(.medium))
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(explanation + (page == .dictate ? " The mic below the keys is Apple’s." : ""))
+    .accessibilityLabel(description)
     .accessibilityIdentifier("guide.preview." + layout)
   }
 

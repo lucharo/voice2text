@@ -5,6 +5,8 @@ What changed for people using the app and keyboard, newest first. The Mac app ha
 
 ## Unreleased
 
+- On iPhone, a skippable keyboard tour shows swipe typing, suggestions and recent dictations. Pick a mic key on the left or right, or hold space to dictate. The waveform is wider when space is the only dictation key. **Try** takes you straight to any setup steps you missed.
+
 - After **Done**, the keyboard says **Loading model…** if the speech model takes a moment to load. It tells you when it’s the first time since an update. The transcription timer and History’s speech time no longer count that wait.
 
 - **"Quote unquote" writes quotation marks**, as on the Mac: "the quote unquote quick fix" is written: the "quick fix". Say "quote", the words and then "unquote" to quote more than two.
