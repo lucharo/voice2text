@@ -1,9 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.10.2
 
 - **Loading model…** tells you when a dictation is waiting for the speech model, including when it wakes from idle. The bubble and menu say when it’s the first load since an update. Transcription time no longer includes that wait.
-
 - **"Quote unquote" writes quotation marks.** Say "the quote unquote quick fix" and v2t pastes: the "quick fix". It works with cleanup on or off. v2t takes the one or two words that belong together; to quote more, say where it ends: "quote we ship it on Monday unquote". "Quote" on its own stays a word, and so does "quote unquote" when you talk about the words themselves.
 
 ## 0.10.1
