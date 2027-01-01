@@ -2059,7 +2059,7 @@ struct SpeechWait {
                          now: Double = ProcessInfo.processInfo.systemUptime) -> String? {
         let previous = label
         if phase == "loading-stt", let since {
-            label = now - since < 1 ? "" : afterUpdate ? "Loading model… First time since the update" : "Loading model…"
+            label = now - since < 1 ? "" : afterUpdate ? "Loading model after the update… Just a sec!" : "Loading model…"
         } else if phase == "transcribing", let previous, !previous.isEmpty {
             label = "Transcribing…"
         } else {

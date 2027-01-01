@@ -68,7 +68,7 @@ enum DictationProgress: Codable, Equatable, Sendable {
     case .finishing: return ""
     case .loading(let since, let update):
       guard now.timeIntervalSince(since) >= Self.delay else { return "" }
-      return update ? "Loading model…\nFirst time since the update" : "Loading model…"
+      return update ? "Loading model after\nthe update… Just a sec!" : "Loading model…"
     case .transcribing: return DictationState.transcribing.waitingLabel
     }
   }
