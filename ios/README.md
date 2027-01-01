@@ -104,9 +104,10 @@ over), the app records:
    dictation under 14.9 s is transcribed whole, as before (#112). Each dictation logs its timing under category
    `dictation`: how long speech took after Stop, and how many pieces were transcribed while you talked.
 6. After Done, a wait of a second or more for the speech model shows “Loading model…”. The app and keyboard
-   each remember the last successful load by model, app build and OS version. Only a change since then adds
-   “First time since the update”. “Transcribing” and History's speech time exclude loading, while “Done in”
-   includes the whole wait. The recording view keeps Cancel while the model loads, transcribes or cleans up; Cancel
+   each remember the last successful load by model, app build and OS version. Only the first load after an update
+   says “Loading model after the update… Just a sec!” instead. “Transcribing” and History's speech
+   time exclude loading, while “Done in” includes the whole wait. The recording view keeps Cancel while the
+   model loads, transcribes or cleans up; Cancel
    then, turning Keep the mic ready off, or the session's own expiry (counted from Done) stops the work after the piece
    already in the model, and nothing of that dictation is typed or kept in History.
 7. The speech model's first load after its download compiles it for the device, and nobody has timed that on an

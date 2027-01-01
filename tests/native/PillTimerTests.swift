@@ -55,7 +55,14 @@ func runTests() {
         check(wait.update(phase: "loading-stt", since: nil, afterUpdate: true) == nil && wait.label == nil, "startup isn't a dictation")
         check(wait.update(phase: "loading-stt", since: 10, afterUpdate: true, now: 10.9) == nil && wait.label == "", "no flash")
         check(wait.update(phase: "transcribing", since: nil, afterUpdate: false) == nil && wait.label == nil, "quick decode keeps waveform")
-        check(wait.update(phase: "loading-stt", since: 20, afterUpdate: true, now: 21) == "Loading model… First time since the update", "update")
+        check(wait.update(phase: "loading-stt", since: 20, afterUpdate: true, now: 21) == "Loading model after the update… Just a sec!", "update")
+        let pill = PillView()
+        pill.phase = "transcribing"
+        pill.notice = wait.label ?? ""
+        let messageWidth = pill.pillBodyWidth
+        // A clipped notice already uses the maximum width, so adding text cannot widen it.
+        pill.notice += " more"
+        check(messageWidth < pill.pillBodyWidth, "the update notice fits without truncation")
         check(wait.update(phase: "loading-stt", since: 20, afterUpdate: true, now: 23) == nil, "no repeated announcement")
         check(wait.update(phase: "transcribing", since: nil, afterUpdate: false) == "Transcribing…", "decode follows load")
         check(wait.update(phase: "transcribing", since: nil, afterUpdate: false) == nil, "decode announced once")
