@@ -7,6 +7,7 @@ import SwiftUI
 struct OnboardingView: View {
   @EnvironmentObject var dictation: DictationService
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.dynamicTypeSize) private var typeSize
   let onDone: () -> Void
   @State private var step: Step
   @State private var showingGuide = false
@@ -37,10 +38,18 @@ struct OnboardingView: View {
   }
 
   var body: some View {
-    if showingGuide {
-      KeyboardGuide { showingGuide = false; next() }
-    } else {
-      setup
+    Group {
+      if showingGuide {
+        KeyboardGuide { showingGuide = false; next() }
+      } else {
+        setup
+      }
+    }
+    .onChange(of: scenePhase) {
+      guard scenePhase == .active else { return }
+      keyboardSeen = KeyboardSetup.fullAccessSeen()
+      keyboardAdded = KeyboardSetup.isAdded() == true
+      microphone = AVAudioApplication.shared.recordPermission
     }
   }
 
@@ -74,12 +83,6 @@ struct OnboardingView: View {
     .safeAreaInset(edge: .bottom) { mainButton.padding(.horizontal, 24).padding(.vertical, 12) }
     .background(Color(.systemBackground))
     .animation(.default, value: step)
-    .onChange(of: scenePhase) {
-      guard scenePhase == .active else { return }
-      keyboardSeen = KeyboardSetup.fullAccessSeen()
-      keyboardAdded = KeyboardSetup.isAdded() == true
-      microphone = AVAudioApplication.shared.recordPermission
-    }
     .onChange(of: tryText) { keyboardSeen = Settings.shared.keyboardFullAccessSeen }
     // switching to v2t with the globe key changes no text and no scene: the keyboard only records that it opened
     .task(id: step) {
@@ -111,18 +114,22 @@ struct OnboardingView: View {
     } else {
       title(keyboardAdded ? "Check Full Access" : "Add the keyboard")
       Label("Settings › Keyboards", systemImage: "gearshape").font(.headline)
-      // Show the target state in Settings, not interactive switches for permissions the app cannot grant.
-      VStack(spacing: 8) {
-        if !keyboardAdded {
-          Toggle("v2t", isOn: .constant(true)).padding(.horizontal, 16).frame(minHeight: 52)
-            .background(.background, in: Capsule())
-          Image(systemName: "arrow.down").foregroundStyle(.secondary)
+      let instruction = keyboardAdded ? "Check that Allow Full Access is on." : "Turn on v2t, then Allow Full Access."
+      if typeSize.isAccessibilitySize {
+        Text(instruction)
+      } else {
+        // Show the target state in Settings, not interactive switches for permissions the app cannot grant.
+        VStack(spacing: 8) {
+          if !keyboardAdded {
+            Toggle("v2t", isOn: .constant(true)).padding(.horizontal, 16).frame(minHeight: 52)
+              .background(.background, in: Capsule())
+            Image(systemName: "arrow.down").foregroundStyle(.secondary)
+          }
+          Image("guide-access").resizable().scaledToFit().clipShape(Capsule())
         }
-        Image("guide-access").resizable().scaledToFit().clipShape(Capsule())
+        .padding(12).background(Color(.systemGroupedBackground), in: .rect(cornerRadius: 24))
+        .allowsHitTesting(false).accessibilityElement(children: .ignore).accessibilityLabel(instruction)
       }
-      .padding(12).background(Color(.systemGroupedBackground), in: .rect(cornerRadius: 24))
-      .allowsHitTesting(false).accessibilityElement(children: .ignore)
-      .accessibilityLabel(keyboardAdded ? "Check that Allow Full Access is on." : "Turn on v2t, then Allow Full Access.")
       DisclosureGroup("Why Full Access?") {
         Text("The keyboard asks v2t to dictate. Audio stays on this iPhone. The keyboard never sends what you type anywhere. Saved dictionary words sync through iCloud.")
           .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)

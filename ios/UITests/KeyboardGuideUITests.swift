@@ -57,6 +57,9 @@ import XCTest
     app.terminate()
     try tour(capture: true)
     preview("space")
+    app.buttons["Back"].firstMatch.tap()
+    XCTAssertEqual(app.staticTexts["guide.title"].label, "Find your words")
+    app.buttons["guide.next"].tap()
     choose("Mic left", "left")
     shot("guide-left")
     finish()
@@ -83,6 +86,11 @@ import XCTest
     choose("Mic right", "right")
     shot("large-choice")
     finish(skip: true)
+    let instruction = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Allow Full Access")).firstMatch
+    XCTAssertTrue(instruction.waitForExistence(timeout: 5))
+    reveal(instruction, in: app)
+    XCTAssertTrue(instruction.isHittable)
+    shot("large-access")
   }
 
   func testSkipAndUnchangedContinueKeepBothAndTheSide() throws {
