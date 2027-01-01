@@ -11,7 +11,8 @@ extension XCTestCase {
     // the home screen's Set up row shows until the keyboard has opened with Full Access; Settings' Finish setting up row
     // also counts the microphone, so it is not the keyboard's signal
     XCTAssertTrue(app.navigationBars["v2t"].waitForExistence(timeout: timeout), app.debugDescription)
-    XCTAssertTrue(app.descendants(matching: .any)["v2t.speech"].waitForExistence(timeout: 5), app.debugDescription)
+    let speech = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ["v2t.speech", "v2t.model.download"]))
+    XCTAssertTrue(speech.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
     return !app.buttons["v2t.setUp"].waitForExistence(timeout: 2)
   }
 

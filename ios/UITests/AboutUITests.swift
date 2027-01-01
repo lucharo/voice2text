@@ -17,7 +17,13 @@ import XCTest
     XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
     shot("05-onboarding-welcome")
     app.buttons["v2t.onboarding.next"].tap()
-    XCTAssertTrue(app.staticTexts["Add the keyboard"].waitForExistence(timeout: 5), app.debugDescription)
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      let guide = app.buttons["guide.skip"]
+      XCTAssertTrue(guide.waitForExistence(timeout: 5))
+      guide.tap()
+    }
+    XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertTrue(["Add the keyboard", "Check Full Access"].contains(title.label), title.label)
     XCTAssertTrue(app.buttons["Open Settings"].exists, app.debugDescription)
     shot("06-onboarding-keyboard")
 

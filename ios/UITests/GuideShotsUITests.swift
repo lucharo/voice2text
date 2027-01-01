@@ -76,15 +76,20 @@ import XCTest
     }
   }
 
-  /// The setup list before the speech model is on the device: its Download button sits at the row's end, whole
-  /// (never wrapped). Needs a Simulator without the model; skipped when it is there.
+  /// Before the model is on the device, Try offers a download row on iPhone and a compact button on iPad.
   func testSetupRowOffersTheDownload() throws {
     continueAfterFailure = false
     app.launch()
     let download = app.buttons["v2t.model.download"]
     guard download.waitForExistence(timeout: 20) else { throw XCTSkip("the speech model is on this Simulator") }
     XCTAssertTrue(download.isHittable)
-    XCTAssertLessThan(download.frame.height, 44, "the Download button wrapped onto two lines")
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      XCTAssertTrue(download.label.contains("Download speech"))
+      XCTAssertTrue(download.label.contains("MB"))
+      XCTAssertGreaterThan(download.frame.width, app.frame.width / 2)
+    } else {
+      XCTAssertLessThan(download.frame.height, 44, "the Download button wrapped onto two lines")
+    }
     shot("40-setup-download")
   }
 

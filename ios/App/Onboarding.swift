@@ -9,6 +9,8 @@ struct OnboardingView: View {
   @Environment(\.scenePhase) private var scenePhase
   let onDone: () -> Void
   @State private var step: Step
+  @State private var showingGuide = false
+  private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
   /// `start`: the welcome on the first launch; the keyboard step from the home screen's Set up.
   init(start: Step = .welcome, onDone: @escaping () -> Void) {
@@ -35,6 +37,14 @@ struct OnboardingView: View {
   }
 
   var body: some View {
+    if showingGuide {
+      KeyboardGuide { showingGuide = false; next() }
+    } else {
+      setup
+    }
+  }
+
+  @ViewBuilder private var setup: some View {
     let device = dictation.recommendation.deviceName
     VStack(alignment: .leading, spacing: 0) {
       HStack {
@@ -44,12 +54,13 @@ struct OnboardingView: View {
           Button("Skip") { next() }.accessibilityIdentifier("v2t.onboarding.skip")
         }
       }
-      .padding(.horizontal, 16).frame(height: 44)
+      .padding(.horizontal, 16).frame(minHeight: 44)
       ScrollView {
         VStack(alignment: .leading, spacing: 24) {
           switch step {
           case .welcome: welcome(device)
-          case .keyboard: keyboard
+          case .keyboard:
+            if phone { phoneKeyboard } else { keyboard }
           case .microphone: microphoneStep(device)
           case .speech: speech(device)
           }
@@ -91,6 +102,41 @@ struct OnboardingView: View {
                detail: "Dictation runs offline. Audio never leaves it.")
     AboutPoint(symbol: "bolt", title: "Text as soon as you stop",
                detail: "v2t transcribes while you talk, so a long dictation is as quick as a short one.")
+  }
+
+  @ViewBuilder private var phoneKeyboard: some View {
+    if keyboardSeen != nil {
+      title("The v2t keyboard is on")
+      Label("Full Access is on", systemImage: "checkmark.circle.fill").accessibilityIdentifier("v2t.onboarding.keyboardOn")
+    } else {
+      title(keyboardAdded ? "Check Full Access" : "Add the keyboard")
+      Label("Settings › Keyboards", systemImage: "gearshape").font(.headline)
+      // Show the target state in Settings, not interactive switches for permissions the app cannot grant.
+      VStack(spacing: 8) {
+        if !keyboardAdded {
+          Toggle("v2t", isOn: .constant(true)).padding(.horizontal, 16).frame(minHeight: 52)
+            .background(.background, in: Capsule())
+          Image(systemName: "arrow.down").foregroundStyle(.secondary)
+        }
+        Image("guide-access").resizable().scaledToFit().clipShape(Capsule())
+      }
+      .padding(12).background(Color(.systemGroupedBackground), in: .rect(cornerRadius: 24))
+      .allowsHitTesting(false).accessibilityElement(children: .ignore)
+      .accessibilityLabel(keyboardAdded ? "Check that Allow Full Access is on." : "Turn on v2t, then Allow Full Access.")
+      DisclosureGroup("Why Full Access?") {
+        Text("The keyboard asks v2t to dictate. Audio stays on this iPhone. The keyboard never sends what you type anywhere. Saved dictionary words sync through iCloud.")
+          .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)
+      }.frame(minHeight: 44)
+      Label("Back in v2t", systemImage: "arrow.uturn.backward").font(.headline)
+    }
+    HStack(spacing: 12) {
+      Image(systemName: "globe").font(.title2).accessibilityHidden(true)
+      TextField("Switch to v2t here", text: $tryText, axis: .vertical)
+        .lineLimit(1...4).accessibilityHint("Hold the globe key and choose v2t.").accessibilityIdentifier("v2t.onboarding.try")
+    }.padding(16).background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 16))
+    if keyboardSeen == nil {
+      Text("Hold the globe key and choose v2t.").font(.subheadline).foregroundStyle(.secondary)
+    }
   }
 
   @ViewBuilder private var keyboard: some View {
@@ -152,7 +198,9 @@ struct OnboardingView: View {
   @ViewBuilder private var mainButton: some View {
     switch step {
     case .welcome:
-      wide("Continue") { next() }
+      wide("Continue") {
+        if phone && dictation.recommendation.tier != .notSupported { showingGuide = true } else { next() }
+      }
     case .keyboard:
       if keyboardSeen == nil {
         wide("Open Settings") { openAppSettings() }
