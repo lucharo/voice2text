@@ -12,7 +12,7 @@ import WebKit
 /// network access, and the audio goes only to this process.
 ///
 /// WebKit behaviour Apple does not promise: Lockdown Mode restricts it, and any iOS release may change it. Every
-/// failure before the first audio is reported through `onFailure`, and the keyboard then opens the app as before.
+/// failure before the first audio is reported through `onFailure`. An explicit Keyboard choice stays in the host app.
 final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
   /// Called on the main actor when recording fails: `heardAudio` false when no sample ever arrived (no permission,
   /// Lockdown Mode, WebKit refused), true when the microphone stopped mid-recording (a call, Siri).
@@ -48,15 +48,15 @@ final class WebAudioCapture: NSObject, AudioSource, @unchecked Sendable {
   @MainActor var timeoutScheduler: ((TimeInterval, @escaping @MainActor () -> Void) -> Void)?
   @MainActor var microphoneChoiceProvider: (() -> MicrophoneChoice)?
 
-  /// Seconds to wait for the first samples before giving up and falling back to the app.
+  /// Seconds to wait for the first samples before reporting a capture failure.
   static let firstAudioTimeout: TimeInterval = 3
 
   var running: Bool { lock.lock(); defer { lock.unlock() }; return capturing }
   func warmUp() throws {}
   func coolDown() {}
 
-  /// Loads the page into an invisible web view in `view`, ready to record, without opening the microphone; call when
-  /// the keyboard appears, so the mic key does not wait for WebKit to start.
+  /// Loads the page into an invisible web view in `view` without opening the microphone. If begin comes first,
+  /// startWhenLoaded starts capture when WebKit reports that the page is ready.
   @MainActor func prepare(in view: UIView) {
     if let w = webView, w.superview === view { return }
     webView?.removeFromSuperview()

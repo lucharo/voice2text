@@ -68,25 +68,24 @@ xcodebuild -exportArchive -archivePath /tmp/V2T.xcarchive -exportOptionsPlist to
 
 ### Dictation from the keyboard
 
-On the iPhone's keys, holding space for 0.35 s and letting go is a tap on the mic key; a slide of more than 10 pt
-moves the cursor instead (`KeyboardView.dictationHold`, `holdDrift`). **Settings › Keyboard › Dictate with** adds
-the red mic key or replaces the hold with it. The mic key and the hold do the same, so "the mic key" below means either.
+On iPhone, hold space (0.35 s) or the mic key (0.45 s) to choose a recorder. Let go for **Background** or
+slide up more than the 10 pt drift allowance for **Keyboard**. A sideways slide on space commits to the cursor,
+even if the finger returns. **Settings › Keyboard › Dictate with** adds the mic key or replaces the space hold
+with it. Both keys offer the same two VoiceOver actions when both recorders are available.
 UI tests run with the mic key (`V2T_DICTATE_WITH`, set by `XCUIApplication.v2t()`) and leave the setting alone,
 except the one that tries it, which ends on the default.
 
-**Settings › Advanced › Dictate in the keyboard** is off by default: iOS
-suspends a keyboard once the screen locks or its app goes to the background, and a keyboard cannot have background
-audio, so only the app's session (background audio mode) keeps a dictation recording through a lock, Control Centre
-and app switches. With no session the mic key opens the app, as below, the way Wispr Flow's keyboard opens Flow.
-Turned on, and with no microphone session running, the keyboard records and transcribes by itself (#243): the mic key shows the
-recording strip, Done types the text in place, and the dictation joins History when v2t next opens. iOS refuses a
-keyboard its own audio engine, so it records through a hidden web view (WebKit captures in its own processes), and
-it transcribes with its own copy of the speech model the app downloaded, loaded when the keyboard appears and kept
-while iOS keeps the keyboard running. The same pieces while recording, cleanup and dictionary replacements apply,
-and nothing leaves the device. Either way the keyboard needs Full Access: without it the mic key only says so. Any
-model whose memory fits a keyboard dictates this way (`SpeechLoader.runs`); with Parakeet, which needs about 630 MB, and whenever the keyboard cannot record (the model not downloaded or
-failing to load, Lockdown Mode or WebKit refusing the microphone, "This iPhone" chosen while another input takes
-over), the app records:
+**Settings › Advanced › Dictate in the keyboard** is off by default. On iPhone it swaps the choices: release or
+tap the mic for **Keyboard**, slide up for **Background**. On iPad the switch still enables the keyboard recorder
+only when the app has no warm session. Without Full Access, a compatible download or enough memory, the iPhone
+shows no choice. Holding space still acts like tapping the mic; without Full Access it asks for access.
+
+**Keyboard** records through a hidden web view (#243). On iPhone the first choice of Keyboard starts WebKit and
+loads the model alongside capture; the process keeps the model for the next recording. A warm app session does not
+override this choice. If WebKit refuses the microphone, the keyboard suggests Background rather than opening v2t.
+Done types in place. Leaving the app or locking the screen stops the recording and keeps it in History (#273).
+
+Only **Background** continues through a lock, Control Centre and app switches. It uses the app's microphone session:
 
 1. The keyboard's mic opens v2t once. v2t starts recording at once and asks you
    to swipe back to the app you were typing in (iOS offers no way to send you back automatically).
@@ -118,7 +117,7 @@ over), the app records:
 
 After Done the keyboard stays ready for the next dictation (#282): a strip with how long the wait took, a
 keyboard key back to the letters, a clock for the recent dictations and the mic to dictate again. The suggestion
-bar's clock, or a held mic key, opens the same list of recent dictations over the bar and the keys (#278); ✕ goes
+bar's clock opens the same list of recent dictations over the bar and the keys (#278); ✕ goes
 back to where it was opened from and the keyboard key to the letters. A tap types one again, a long press copies it.
 The iPhone's recording strip shows ✕ and ✓ as icons and the microphone's name beside the waveform.
 

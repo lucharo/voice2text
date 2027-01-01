@@ -7,6 +7,10 @@ import UIKit
   typealias Finger = KeyboardFeelTests.Finger
 
   var actions: [KeyAction] = [], cursor = 0, held = 0, typed = ""
+  var choices: [DictationPlace] = []
+  var history = 0
+  func keyboardViewHeldMic(_ v: KeyboardView) { history += 1 }
+  func keyboardView(_ v: KeyboardView, dictateIn place: DictationPlace) { choices.append(place) }
   func keyboardView(_ v: KeyboardView, typed text: String, at point: CGPoint?, landed: TimeInterval?) { typed += text }
   func keyboardView(_ v: KeyboardView, action: KeyAction) { actions.append(action) }
   func keyboardViewDelete(_ v: KeyboardView, wholeWord: Bool) {}
@@ -18,6 +22,7 @@ import UIKit
   lazy var view: KeyboardView = {
     let layout = KeyboardLayout(width: 402, nextKeyboardKey: false, micKey: .off)
     let v = KeyboardView(layout: layout, spaceDictates: true)
+    v.micHoldOpensHistory = false
     v.frame = CGRect(x: 0, y: SuggestionBar.height, width: layout.width, height: layout.height)
     v.delegate = self
     return v
@@ -136,7 +141,110 @@ import UIKit
     #expect(verdicts == ["tap", "dictate"])
   }
 
-  /// The way out: the finger leaves the space bar before it lifts.
+  @Test(arguments: [DictationPlace.background, .keyboard])
+  func releaseChoosesTheDefaultAndSlidingUpChoosesTheOther(first: DictationPlace) async throws {
+    view.dictationDefault = first
+    view.touchesEnded([try await hold()], with: nil)
+    held = 0
+    let f = try await hold()
+    move(f, by: 7, -32)
+    #expect(!view.spaceHint.isHidden)
+    view.touchesEnded([f], with: nil)
+    #expect(choices == [first, first.other])
+    #expect(actions.isEmpty && cursor == 0 && view.spaceHint.isHidden)
+  }
+
+  @Test func comingBackDownRestoresTheReleaseChoice() async throws {
+    view.dictationDefault = .background
+    let f = try await hold()
+    move(f, by: 0, -30)
+    move(f, by: 0, 26)
+    view.touchesEnded([f], with: nil)
+    #expect(choices == [.background])
+  }
+
+  @Test func sidewaysFirstStaysWithTheCursorEvenIfTheThumbThenMovesUp() async throws {
+    view.dictationDefault = .background
+    let f = try await hold()
+    move(f, by: -40, -12)
+    move(f, by: 0, -50)
+    view.touchesEnded([f], with: nil)
+    #expect(cursor == -4 && choices.isEmpty && actions.isEmpty)
+  }
+
+  @Test func micAndSpaceOfferTheSameVoiceOverChoices() throws {
+    view.setLayout(KeyboardLayout(width: 402, micKey: .left))
+    view.dictationDefault = .background
+    for id in ["mic", "space"] {
+      let key = try #require(view.accessibilityElements?.compactMap { $0 as? KeyElement }.first { $0.key?.id == id })
+      let menu = try #require(key.accessibilityCustomActions)
+      #expect(menu.map(\.name) == ["Dictate in the background", "Dictate in the keyboard"])
+      for item in menu { #expect(item.actionHandler?(item) == true) }
+    }
+    #expect(choices == [.background, .keyboard, .background, .keyboard])
+  }
+
+  @Test func emojiSearchDisablesTheMicUntilTheDocumentHasTheKeysAgain() async throws {
+    view.setLayout(KeyboardLayout(width: 402, micKey: .right))
+    view.dictationDefault = .background
+    let mic = try #require(view.accessibilityElements?.compactMap { $0 as? KeyElement }.first { $0.key?.id == "mic" })
+    view.micEnabled = false
+    #expect(mic.accessibilityCustomActions == nil)
+    #expect(!mic.accessibilityActivate())
+    let ignored = try press("mic")
+    view.touchesEnded([ignored], with: nil)
+    #expect(actions.isEmpty && choices.isEmpty && held == 0)
+
+    view.micEnabled = true
+    #expect(mic.accessibilityCustomActions?.count == 2)
+    let active = try press("mic")
+    try await until { held == 1 }
+    view.touchesEnded([active], with: nil)
+    #expect(choices == [.background])
+  }
+
+  @Test func micAcceptsAnUpwardLiftButCancelsOnASidewaysSlide() async throws {
+    view.setLayout(KeyboardLayout(width: 402, micKey: .left))
+    view.dictationDefault = .background
+    let first = try press("mic")
+    try await until { held == 1 }
+    first.point.y -= 30
+    view.touchesEnded([first], with: nil)
+    let next = try press("mic")
+    try await until { held == 2 }
+    move(next, by: 40)
+    view.touchesEnded([next], with: nil)
+    #expect(choices == [.keyboard])
+    #expect(view.spaceHint.isHidden && actions.isEmpty && cursor == 0)
+  }
+
+  @Test func micWithOnlyBackgroundDictatesOnReleaseInsteadOfOpeningHistory() async throws {
+    view.setLayout(KeyboardLayout(width: 402, micKey: .right))
+    let f = try press("mic")
+    try await until { held == 1 || history == 1 }
+    #expect(history == 0 && actions.isEmpty && choices.isEmpty)
+    #expect(!view.spaceHint.isHidden && view.spaceHint.frame.maxX <= view.bounds.maxX)
+    view.touchesEnded([f], with: nil)
+    #expect(actions == [.mic] && choices.isEmpty && view.spaceHint.isHidden)
+  }
+
+  @Test func floatingPadMicStillOpensHistoryAndDoesNotDictate() async throws {
+    view.setLayout(KeyboardLayout(width: 402, micKey: .right))
+    view.micHoldOpensHistory = true
+    let f = try press("mic")
+    try await until { held == 1 || history == 1 }
+    view.touchesEnded([f], with: nil)
+    #expect(history == 1 && held == 0 && actions.isEmpty && choices.isEmpty)
+  }
+
+  @Test func eligibilityLostBeforeAHoldLeavesTheOldSpaceGesture() async throws {
+    view.dictationDefault = .background
+    view.canChooseRecorder = { false }
+    view.touchesEnded([try await hold()], with: nil)
+    #expect(choices.isEmpty && actions == [.mic])
+  }
+
+  /// With only one recorder, the finger can still leave the space bar to call off dictation.
   @Test func aFingerThatMovesUpDoesNotDictate() async throws {
     let f = try await hold()
     move(f, by: 0, -30)
@@ -171,6 +279,15 @@ import UIKit
     view.touchesCancelled([f], with: nil)
     #expect(actions == [])
     #expect(view.spaceHint.isHidden)
+  }
+
+  @Test(arguments: [true, false])
+  func anExplicitChoiceOutranksBothTheWarmSessionAndAPreparedLocalModel(warm: Bool) {
+    #expect(DictationPlace.route(.keyboard, warm: warm, missing: false, canRecord: true) == .keyboard)
+    #expect(DictationPlace.route(.keyboard, warm: warm, missing: true, canRecord: true) == .cannotRecordHere)
+    #expect(DictationPlace.route(.keyboard, warm: warm, missing: false, canRecord: false) == .cannotRecordHere)
+    #expect(DictationPlace.route(.background, warm: warm, missing: false, canRecord: true) == (warm ? .warmSession : .openApp))
+    #expect(DictationPlace.route(nil, warm: warm, missing: false, canRecord: true) == (warm ? .warmSession : .keyboard))
   }
 
   @Test func aTapTypesASpace() throws {
