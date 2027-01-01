@@ -97,8 +97,9 @@ import XCTest
     let second = any("v2t.history.1")
     XCTAssertTrue(second.waitForExistence(timeout: 3), app.debugDescription)
     second.press(forDuration: 0.8)
-    let notice = app.staticTexts["v2t.notice"]
-    XCTAssertTrue(notice.waitForExistence(timeout: 2) && notice.label == "Copied", app.debugDescription)
+    // Match both in one snapshot: the notice can fade between checking existence and reading its label.
+    let copied = app.staticTexts.matching(NSPredicate(format: "identifier == 'v2t.notice' AND label == 'Copied'")).firstMatch
+    XCTAssertTrue(copied.exists || copied.waitForExistence(timeout: 2), app.debugDescription)
     XCTAssertEqual(text, "", "a long press typed the dictation")
     for exit in ["v2t.history.close", "v2t.history.keys"] {
       let clock = any("v2t.history.open")
