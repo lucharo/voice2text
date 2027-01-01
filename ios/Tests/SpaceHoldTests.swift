@@ -184,6 +184,25 @@ import UIKit
     #expect(choices == [.background, .keyboard, .background, .keyboard])
   }
 
+  @Test func emojiSearchDisablesTheMicUntilTheDocumentHasTheKeysAgain() async throws {
+    view.setLayout(KeyboardLayout(width: 402, micKey: .right))
+    view.dictationDefault = .background
+    let mic = try #require(view.accessibilityElements?.compactMap { $0 as? KeyElement }.first { $0.key?.id == "mic" })
+    view.micEnabled = false
+    #expect(mic.accessibilityCustomActions == nil)
+    #expect(!mic.accessibilityActivate())
+    let ignored = try press("mic")
+    view.touchesEnded([ignored], with: nil)
+    #expect(actions.isEmpty && choices.isEmpty && held == 0)
+
+    view.micEnabled = true
+    #expect(mic.accessibilityCustomActions?.count == 2)
+    let active = try press("mic")
+    try await until { held == 1 }
+    view.touchesEnded([active], with: nil)
+    #expect(choices == [.background])
+  }
+
   @Test func micAcceptsAnUpwardLiftButCancelsOnASidewaysSlide() async throws {
     view.setLayout(KeyboardLayout(width: 402, micKey: .left))
     view.dictationDefault = .background

@@ -67,6 +67,8 @@ final class KeyboardView: UIView {
     didSet { if oldValue != dictationDefault { updateDictationActions() } }
   }
   var canChooseRecorder: () -> Bool = { true }
+  /// Emoji search owns the keys and cannot receive dictation.
+  var micEnabled = true { didSet { if oldValue != micEnabled { updateDictationActions() } } }
   // A floating iPad keyboard also has the phone layout. Use the device, not the layout.
   var micHoldOpensHistory = UIDevice.current.userInterfaceIdiom == .pad
   /// How long space is held before letting go dictates: shorter than the cursor's own 0.45 s, which would make every
@@ -241,6 +243,13 @@ final class KeyboardView: UIView {
 
   private func updateDictationActions() {
     for e in keyElements where e.key?.action == .mic || (spaceDictates && e.key?.action == .space) {
+      if e.key?.action == .mic {
+        e.accessibilityTraits = micEnabled ? .keyboardKey : [.keyboardKey, .notEnabled]
+        if !micEnabled {
+          e.accessibilityCustomActions = nil
+          continue
+        }
+      }
       if let first = dictationDefault {
         e.accessibilityCustomActions = [first, first.other].map { place in
           let name = place == .keyboard ? "Dictate in the keyboard" : "Dictate in the background"
@@ -468,6 +477,7 @@ final class KeyboardView: UIView {
       if log != nil { started.insert(id) }  // arrival counts even if there is no key at this point
       let p = touch.location(in: self)
       guard let key = layout.key(at: p) else { continue }
+      if !micEnabled && key.action == .mic { continue }
       tracks.values.forEach(slide)  // another finger is typing: letting go of space no longer dictates
       let track = Track(key: key, began: touch.timestamp)
       tracks[id] = track
@@ -1103,6 +1113,7 @@ final class KeyElement: UIAccessibilityElement {
   var key: Key?
   var activate: (() -> Void)?
   override func accessibilityActivate() -> Bool {
+    if key?.action == .mic && accessibilityTraits.contains(.notEnabled) { return false }
     activate?()
     return true
   }

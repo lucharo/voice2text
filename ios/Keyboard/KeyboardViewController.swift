@@ -435,6 +435,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardViewDelegate 
 
   /// Holding space dictates when that is on, except in emoji search, where the mic key does nothing.
   private func syncSpace() {
+    keyboardView.micEnabled = emojiSearch == nil
     keyboardView.spaceDictates = dictationKeys.holdsSpace && emojiSearch == nil
   }
 
