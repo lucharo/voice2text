@@ -195,7 +195,7 @@ import UIKit
     #expect(reload.label(at: t0.addingTimeInterval(0.9)).isEmpty)
     #expect(update.label(at: t0).isEmpty)
     #expect(reload.label(at: t0.addingTimeInterval(1)) == "Loading model…")
-    #expect(update.label(at: t0.addingTimeInterval(1)) == "Loading the model after\nthe update… Just a moment!")
+    #expect(update.label(at: t0.addingTimeInterval(1)) == "Loading model after\nthe update… Just a sec!")
   }
 
   @Test func compactPanelFitsTheUpdateAndTimesOnlyTheDecode() throws {
@@ -209,7 +209,7 @@ import UIKit
     panel.show(.transcribing, bottomRow: .zero, stoppedAt: stop)
     panel.layoutIfNeeded()
     let status = try #require(panel.subviews.compactMap { $0 as? UILabel }.first { $0.accessibilityIdentifier == "v2t.recording.status" })
-    #expect(status.text == "Loading the model after\nthe update… Just a moment!")
+    #expect(status.text == "Loading model after\nthe update… Just a sec!")
     #expect(status.accessibilityLabel == status.text)
     #expect(status.accessibilityValue == nil)
     #expect(status.intrinsicContentSize.width <= status.bounds.width)

@@ -105,7 +105,7 @@ over), the app records:
    `dictation`: how long speech took after Stop, and how many pieces were transcribed while you talked.
 6. After Done, a wait of a second or more for the speech model shows “Loading model…”. The app and keyboard
    each remember the last successful load by model, app build and OS version. Only the first load after an update
-   says “Loading the model after the update… Just a moment!” instead. “Transcribing” and History's speech
+   says “Loading model after the update… Just a sec!” instead. “Transcribing” and History's speech
    time exclude loading, while “Done in” includes the whole wait. The recording view keeps Cancel while the
    model loads, transcribes or cleans up; Cancel
    then, turning Keep the mic ready off, or the session's own expiry (counted from Done) stops the work after the piece
