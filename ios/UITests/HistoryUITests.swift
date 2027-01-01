@@ -99,6 +99,38 @@ import XCTest
     shot("history-\(appearance)-largest-text")
   }
 
+  func testFailedDeleteShowsAnErrorAndKeepsTheCard() throws {
+    let dir = try testFiles(for: app)
+    try Data(Self.seed.utf8).write(to: dir.appending(path: "history.json"))
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
+    app.launch()
+    XCTAssertEqual(historyCount(app), 4)
+    card(0).swipeLeft()
+    app.buttons["Delete"].firstMatch.tap()
+
+    let warned = app.alerts.firstMatch.waitForExistence(timeout: 5)
+    shot("history-delete")
+    XCTAssertTrue(warned)
+    if warned { app.alerts.buttons["OK"].tap() }
+    XCTAssertTrue(card(3).waitForExistence(timeout: 5))
+    XCTAssertEqual(any("v2t.history.text", in: card(0)).label, "Call me back after lunch.")
+  }
+
+  func testUnfinishedHistoryCannotExportEmptyFiles() throws {
+    let dir = try testFiles(for: app)
+    let clip = dir.appending(path: "\(UUID().uuidString).en.wav")
+    try FileManager.default.copyItem(atPath: DictationUITests.fixture, toPath: clip.path)
+    app.launch()
+    try XCTSkipIf(modelReady(app).waitForExistence(timeout: 3), "Needs a fresh simulator so the clip stays unfinished")
+    openTab(app, "History")
+    XCTAssertTrue(any("v2t.history.unfinished", in: app).waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["v2t.history.export"].isEnabled)
+    app.buttons["v2t.history.timings"].tap()
+    let copy = app.buttons["Copy timings (CSV)"]
+    XCTAssertTrue(copy.waitForExistence(timeout: 5))
+    XCTAssertFalse(copy.isEnabled)
+  }
+
   func testExportSharesTheHistory() {
     openHistory()
     let export = app.buttons["v2t.history.export"]

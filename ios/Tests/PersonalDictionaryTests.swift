@@ -228,7 +228,8 @@ struct PersonalDictionaryTests {
 
   @Test func editingAnEntryDeletedElsewhereChangesNothing() throws {
     let d = try dictionary("Claude\n")
-    try d.edit("Gone", to: .term("Here"))
+    let saved = try d.edit("Gone", to: .term("Here"))
+    #expect(!saved)
     #expect(d.text == "Claude\n")
   }
 

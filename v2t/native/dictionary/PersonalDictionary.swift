@@ -226,7 +226,8 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
   /// Replaces the first line stored exactly as `line` (an `Item.line`) with `kind`, in place, so an edited entry
   /// keeps its spot in the file. A term can become a replacement and back. Checked as `addTerm` and
   /// `addReplacement` check, except against the entry being edited, so changing only its case is allowed.
-  func edit(_ line: String, to kind: Item.Kind) throws {
+  /// Returns false if another writer changed or removed the original line.
+  @discardableResult func edit(_ line: String, to kind: Item.Kind) throws -> Bool {
     let new: String
     let key: String
     switch kind {
@@ -243,13 +244,14 @@ final class PersonalDictionary: ObservableObject, @unchecked Sendable {
       new = "\(h) => \(w)"
       key = "replace:" + h.lowercased()
     }
-    try transaction {
+    return try transaction {
       var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
-      guard let i = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == line }) else { return }
-      guard new != line else { return }
+      guard let i = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == line }) else { return false }
+      guard new != line else { return true }
       if items.contains(where: { $0.key == key && $0.line != line }) { throw EntryError.duplicate }
       lines[i] = new
       try write(lines.joined(separator: "\n"))
+      return true
     }
   }
 

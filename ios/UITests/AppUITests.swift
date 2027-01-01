@@ -6,6 +6,90 @@ import XCTest
 @MainActor final class AppUITests: XCTestCase {
   let app = XCUIApplication.v2t()
 
+  private func openReadOnlyDictionary() throws -> URL {
+    continueAfterFailure = false
+    let dir = try testFiles(for: app)
+    try Data("Maple".utf8).write(to: dir.appending(path: "dictionary.txt"))
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
+    app.launch()
+    openTab(app, "Dictionary")
+    XCTAssertTrue(dictionaryEntry(app, "Maple").waitForExistence(timeout: 5))
+    return dir
+  }
+
+  private func makeWritable(_ dir: URL) throws {
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+  }
+
+  private func openFileEditor() {
+    app.buttons["v2t.dict.menu"].tap()
+    app.buttons["Edit as text"].tap()
+    XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 5))
+  }
+
+  func testDictionaryFileSurvivesAFailedSave() throws {
+    let dir = try openReadOnlyDictionary()
+    openFileEditor()
+    let editor = app.textViews.firstMatch
+    typeWithAppleKeyboard("Cedar", into: editor, app: app)
+    let draft = try XCTUnwrap(editor.value as? String)
+    XCTAssertTrue(draft.contains("Cedar"))
+    app.navigationBars.buttons.firstMatch.tap()
+
+    let warned = app.alerts.firstMatch.waitForExistence(timeout: 5)
+    shot("dictionary-file")
+    if warned { app.alerts.buttons["OK"].tap() }
+    openFileEditor()
+    XCTAssertEqual(editor.value as? String, draft)
+    XCTAssertTrue(warned)
+    try makeWritable(dir)
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(dictionaryEntry(app, draft).waitForExistence(timeout: 5))
+    XCTAssertEqual(try String(contentsOf: dir.appending(path: "dictionary.txt"), encoding: .utf8), draft)
+  }
+
+  private func failRowEdit() throws -> (URL, XCUIElement) {
+    let dir = try openReadOnlyDictionary()
+    let entry = dictionaryEntry(app, "Maple")
+    entry.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+    entry.typeText("s\n")
+    XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+    shot("dictionary-row")
+    app.alerts.buttons["OK"].tap()
+    let edited = dictionaryEntry(app, "Maples")
+    XCTAssertTrue(edited.waitForExistence(timeout: 5))
+    return (dir, edited)
+  }
+
+  func testDictionaryRowSurvivesAFailedSave() throws {
+    let (dir, edited) = try failRowEdit()
+    let section = app.buttons["v2t.dict.section.terms"]
+    section.tap()
+    XCTAssertTrue(edited.waitForNonExistence(timeout: 5))
+    section.tap()
+    XCTAssertTrue(edited.waitForExistence(timeout: 5))
+    try makeWritable(dir)
+    edited.tap()
+    edited.typeText("\n")
+    XCTAssertEqual(try String(contentsOf: dir.appending(path: "dictionary.txt"), encoding: .utf8), "Maples")
+  }
+
+  func testDictionaryRetryAfterAnotherWriterChangedTheRow() throws {
+    let (dir, edited) = try failRowEdit()
+    try makeWritable(dir)
+    let file = dir.appending(path: "dictionary.txt")
+    try Data("Oak".utf8).write(to: file, options: .atomic)
+
+    edited.tap()
+    edited.typeText("\n")
+
+    XCTAssertTrue(app.alerts.buttons["Copy"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Maples'")).firstMatch.exists)
+    app.alerts.buttons["Copy"].tap()
+    XCTAssertTrue(dictionaryEntry(app, "Oak").waitForExistence(timeout: 5))
+    XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "Oak")
+  }
+
   func testDictionaryEditorKeepsEntriesAcrossARelaunch() {
     continueAfterFailure = false
     app.launch()

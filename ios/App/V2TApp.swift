@@ -123,20 +123,29 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
     // UI tests show History with dictations of their own (V2T_HISTORY: a JSON array as History stores it), kept
     // in a file of their own, so the Simulator's History is left as it was
-    var h = History(inbox: KeyboardDictationInbox.file, audio: UnfinishedAudio.directory, recent: RecentDictations.file)
-    if let seed = env["V2T_HISTORY"] {
+    var testFiles: URL?
+    #if targetEnvironment(simulator)
+    // File failure tests control permissions on their own copies, never on the app's files.
+    testFiles = env["V2T_TEST_FILES"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    #endif
+    let h: History
+    if let dir = testFiles {
+      h = History(file: dir.appending(path: "history.json"), audio: dir)
+    } else if let seed = env["V2T_HISTORY"] {
       let file = FileManager.default.temporaryDirectory.appending(path: "v2t-ui-test-history.json")
       try? Data(seed.utf8).write(to: file)
       // the keyboard's history UI tests (V2T_SEED_RECENT=1) show these in the keyboard too; the next launch without a
       // seed writes the real History's copy again
       h = History(file: file, recent: env["V2T_SEED_RECENT"] == "1" ? RecentDictations.file : nil)
+    } else {
+      h = History(inbox: KeyboardDictationInbox.file, audio: UnfinishedAudio.directory, recent: RecentDictations.file)
     }
-    let d = PersonalDictionary()
+    let d = testFiles.map { PersonalDictionary(file: $0.appending(path: "dictionary.txt")) } ?? PersonalDictionary()
+    let store = testFiles.map { NoteStore(directory: $0) } ?? NoteStore()
     _history = StateObject(wrappedValue: h)
     _dictionary = StateObject(wrappedValue: d)
     let service = DictationService(recommendation: .current, history: h, dictionary: d)
     _dictation = StateObject(wrappedValue: service)
-    let store = NoteStore()
     #if targetEnvironment(simulator)
     // UI tests start with notes of their own (V2T_NOTES: a JSON array as NoteStore keeps it) and sending off. In the
     // Simulator's real file, so a launch iOS makes by itself, when an upload ends, opens them too

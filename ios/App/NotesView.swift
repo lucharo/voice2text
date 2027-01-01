@@ -11,8 +11,9 @@ struct NotesView: View {
       if capture.saving || capture.hasUnfinishedNote || capture.message != nil {
         Section { unsaved }
       }
-      if let error = capture.store.readError { Text(error).foregroundStyle(.secondary) }
-      if capture.store.notes.isEmpty, capture.startedAt == nil, !capture.saving, !capture.hasUnfinishedNote {
+      if let error = capture.store.readError {
+        Text(error).foregroundStyle(.secondary)
+      } else if capture.store.notes.isEmpty, capture.startedAt == nil, !capture.saving, !capture.hasUnfinishedNote {
         ContentUnavailableView("No notes yet", systemImage: "note.text",
                                description: Text("Tap the microphone to record a note."))
           .listRowSeparator(.hidden)

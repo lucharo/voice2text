@@ -38,6 +38,23 @@ import UIKit
     #expect(History(file: file).items == [keep])
   }
 
+  @Test func failedDeleteKeepsTheListInOrderAndCanBeRetried() throws {
+    let history = History(file: file)
+    let first = dictation("first", 1000), second = dictation("second", 2000)
+    try history.add(first)
+    try history.add(second)
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path) }
+
+    #expect(throws: (any Error).self) { try history.delete(second.id) }
+    #expect(history.items == [second, first])
+    #expect(History(file: file).items == [second, first])
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+    try history.delete(second.id)
+    #expect(History(file: file).items == [first])
+  }
+
   @Test func unreadableFileStartsEmptyAndIsKeptAside() throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     try Data("not json".utf8).write(to: file)
