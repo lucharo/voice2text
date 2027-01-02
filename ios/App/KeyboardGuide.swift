@@ -132,7 +132,7 @@ struct KeyboardGuide: View {
 
   private var illustration: some View {
     let large = typeSize.isAccessibilitySize
-    let description = page == .dictate ? explanation + " If you see Apple’s mic below the keys, ignore it." : explanation
+    let description = page == .dictate ? explanation + " If you see Apple’s mic below the keys, you can ignore it!" : explanation
     let right = selection.keys(keeping: original).micOnRight && selection != .space
     return VStack(spacing: 0) {
       if page == .words {
