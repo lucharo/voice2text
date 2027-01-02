@@ -56,6 +56,43 @@ struct TryPage: View {
   let setUp: () -> Void
 
   var body: some View {
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      phone
+    } else {
+      tablet
+    }
+  }
+
+  private var phone: some View {
+    let supported = dictation.recommendation.tier != .notSupported
+    let microphone = supported && dictation.microphoneDenied
+    let download = supported && !dictation.modelOnDevice && dictation.engineState == .notDownloaded
+    return List {
+      if dictation.betterModel != nil { Section { UpgradeNotice() } }
+      if keyboardSeen == nil || microphone || download {
+        Section("Finish setting up") {
+          if keyboardSeen == nil {
+            Button(action: setUp) {
+              Label(KeyboardSetup.isAdded() == true ? "Check Full Access" : "Add the keyboard", systemImage: "keyboard")
+            }.accessibilityIdentifier("v2t.setUp")
+          }
+          if microphone {
+            Button { openAppSettings() } label: { Label("Turn on microphone", systemImage: "mic") }
+              .accessibilityIdentifier("v2t.microphoneOff")
+          }
+          if download {
+            Button { Task { await dictation.prepareModel() } } label: {
+              Label("Download speech · \(dictation.recommendation.downloadMB) MB", systemImage: "arrow.down.circle")
+            }.accessibilityIdentifier("v2t.model.download")
+          }
+        }
+      }
+      if !download { Section { SpeechStatusRow() } }
+      Section { TryField(text: $tryText, lines: 8...20).font(.title3).padding(.vertical, 8) }
+    }.listStyle(.insetGrouped).scrollDismissesKeyboard(.interactively).navigationTitle("v2t")
+  }
+
+  private var tablet: some View {
     ScrollView {
       VStack(spacing: 16) {
         if dictation.betterModel != nil { card { UpgradeNotice() } }
@@ -67,7 +104,7 @@ struct TryPage: View {
           .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
       }
       .padding(16)
-      // a readable column on an iPad; no effect at iPhone widths
+      // Keep a readable column on an iPad.
       .frame(maxWidth: 720)
       .frame(maxWidth: .infinity)
     }

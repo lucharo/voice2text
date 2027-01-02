@@ -53,9 +53,9 @@ The **Speech model** section ticks the model in use, says so when your iPhone mo
 
 ## Set up
 
-1. Install v2t from the [App Store](https://apps.apple.com/app/id6831059370) and open it. The first time, v2t walks you
-   through setup, one step a screen: what v2t does, adding the keyboard, the
-   microphone, then downloading speech.
+1. Install v2t from the [App Store](https://apps.apple.com/app/id6831059370) and open it. On an iPhone that supports
+   dictation, a short tour shows how to swipe, use suggestions and find recent dictations. Choose **Mic left**,
+   **Hold space** or **Mic right**, then tap **Continue**. **Skip** leaves your keyboard as it was.
 2. On **Add the keyboard**, tap **Open Settings**: go to **v2t** › **Keyboards**, turn on **v2t**, then turn on
    **Allow Full Access** and confirm. (General › Keyboard › Keyboards › Add New Keyboard does the same.) The keyboard
    needs Full Access to ask the app to record; without it, dictating only says so. The keyboard never sends what you type anywhere.
@@ -66,9 +66,10 @@ The **Speech model** section ticks the model in use, says so when your iPhone mo
    transcription works offline.
 
 The app has **Try**, a field to type or dictate into; **Notes**; **History**; **Dictionary**; and **Settings**. A
-step you skip stays at the top of **Try** with the button that finishes it, and **Settings** shows **Finish setting
-up** until it is done. Afterwards, **Settings** › **Advanced** › **Permissions** shows whether the keyboard, Full
-Access and the microphone are on. While the microphone is off, **Try** says so, with a button to turn it on.
+setup step you skip stays at the top of **Try**. On iPhone, tap **Add the keyboard** or **Check Full Access**
+to go straight back to the switches without repeating the tour. **Settings** shows **Finish setting up** until
+setup is complete. Afterwards, **Settings** › **Advanced** › **Permissions** shows whether the keyboard, Full
+Access and the microphone are on.
 
 **Settings** starts with **Keep the mic ready** and **Tidy punctuation**. The rows under them each open one page with
 nothing under it: **Keyboard** (**Languages**, **Dictate with** and the emoji skin tone), **Notes** (the Action button and **Send
@@ -76,8 +77,8 @@ notes**), **My details** (your name, emails, phone numbers and address, for form
 **Developer**.
 
 <figure markdown>
-  ![The v2t app's Try tab: a card reading Finish adding the keyboard, Allow Full Access, then switch to v2t once, with a Set up button; a card saying Speech is ready, speech stays on this iPhone, offline; then a large field reading Type, swipe, or hold space to dictate; at the bottom the tabs Try (a microphone beside a keyboard), Notes, History, Dictionary and Settings](images/iphone/setup.png){ width="300" }
-  <figcaption>The Try tab with one step left: <strong>Set up</strong> finishes it. Screenshots on this page come from the iPhone Simulator.</figcaption>
+  ![Try shows Check Full Access, Turn on microphone and Download speech above the field for typing or dictating.](images/iphone/setup.png){ width="300" }
+  <figcaption>On Try, tap an unfinished step to pick up where you left off. Screenshots on this page come from the iPhone Simulator.</figcaption>
 </figure>
 
 ## Dictate
@@ -86,7 +87,7 @@ On iPhone, hold the space bar or the red mic key. Let go for **Background** to k
 If you see **Keyboard**, slide up until the tick moves, then let go to record without opening v2t.
 Slide sideways on space to move the cursor instead. On iPad, tap the red mic key.
 
-To tap a red mic key on the iPhone too, open **Settings** › **Keyboard** › **Dictate with**: **Hold space**,
+To change your choice on iPhone, open **Settings** › **Keyboard** › **Dictate with**: **Hold space**,
 **Mic key**, or **Space or mic key**. The **Mic key** row then puts it to the left or the right of space.
 
 With the [microphone session](#the-microphone-session) off, **Background** opens the v2t app, which is
