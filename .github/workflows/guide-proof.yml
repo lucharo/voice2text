@@ -1,0 +1,79 @@
+name: Verify iPhone keyboard guide (temporary)
+on:
+  push:
+    branches: [tmp/tone-proof-77828987]
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with: { python-version: '3.12', enable-cache: false }
+      - run: command -v xcodegen || brew install xcodegen
+      - name: Check layout captions and accessibility labels on both phones
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_REF == refs/heads/tmp/tone-proof-77828987 ]]
+          export HOME="$RUNNER_TEMP/proof-home"
+          work="$RUNNER_TEMP/proof"
+          mkdir -m 700 "$HOME" "$work"
+          git archive HEAD ios v2t/native/dictionary | tar -xf - -C "$work"
+          cd "$work"
+          xcodebuild -version
+          ./ios/setup.sh
+          args=(-project ios/V2T.xcodeproj -scheme V2T -derivedDataPath "$work/dd" -parallel-testing-enabled NO)
+          xcodebuild -quiet "${args[@]}" -destination 'generic/platform=iOS Simulator' build-for-testing
+          xcrun simctl list devices available -j > devices.json
+          runtime=$(jq -er '.devices | to_entries | map(select((.key | contains(".iOS-")) and any(.value[]; .name == "iPhone 17 Pro"))) | sort_by(.key | split("iOS-")[1] | split("-") | map(tonumber)) | last.key' devices.json)
+          standard=$(jq -er --arg runtime "$runtime" '.devices[$runtime][] | select(.name == "iPhone 17 Pro") | .udid' devices.json)
+          narrow=$(xcrun simctl create 'Guide SE' com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")
+          failed=0
+          check() {
+            local suite=$1
+            shift
+            local base="$work/$size-$suite"
+            if ! xcodebuild "${args[@]}" -destination "id=$phone" -resultBundlePath "$base.xcresult" "$@" test-without-building > "$base.log" 2>&1; then
+              grep -E 'error:|failed|FAILED' "$base.log" | tail -30 || true
+              failed=1
+            fi
+            grep -E 'Test Case .*passed|onlyTheFullSpaceBarWithoutAMicShowsTheWideWaveform.*passed|Suite .*passed' "$base.log" || true
+            if ! xcrun xcresulttool get test-results summary --path "$base.xcresult" | jq -e '{passedTests,failedTests,skippedTests,result,testFailures} | select(.result == "Passed" and .passedTests > 0 and .failedTests == 0 and .skippedTests == 0)'; then failed=1; fi
+          }
+          for size in standard narrow dark; do
+            if [[ $size == narrow ]]; then phone=$narrow; else phone=$standard; fi
+            echo "$runtime $size $phone"
+            xcrun simctl bootstatus "$phone" -b
+            prefs=(xcrun simctl spawn "$phone" defaults)
+            for domain in com.apple.Preferences com.apple.keyboard.preferences; do
+              "${prefs[@]}" write "$domain" DidShowContinuousPathIntroduction -bool YES
+            done
+            for key in AutomaticMinimizationEnabled HardwareKeyboardLastSeen; do
+              "${prefs[@]}" write com.apple.keyboard.preferences "$key" -bool NO
+            done
+            "${prefs[@]}" delete com.apple.keyboard.preferences KeyboardHardwareKeyboardsSeen 2>/dev/null || true
+            if [[ $size == dark ]]; then xcrun simctl ui "$phone" appearance dark; else xcrun simctl ui "$phone" appearance light; fi
+            export TEST_RUNNER_V2T_SHOTS="$work/$size"
+            mkdir "$TEST_RUNNER_V2T_SHOTS"
+            check guide -only-testing:V2TUITests/KeyboardGuideUITests/testKeyChoiceSurvivesRelaunch -only-testing:V2TUITests/KeyboardGuideUITests/testLargestTextKeepsChoicesReachable -only-testing:V2TUITests/KeyboardGuideUITests/testSkipAndUnchangedContinueKeepBothAndTheSide
+            for picture in guide-{dictate,left,right} large-choice large-dictate; do
+              test -s "$work/$size/$picture.png" || { echo "::error::Missing $size $picture"; failed=1; }
+            done
+            xcrun simctl shutdown "$phone"
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: guide-proof
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/proof/*/guide-dictate.png
+            ${{ runner.temp }}/proof/*/guide-left.png
+            ${{ runner.temp }}/proof/*/guide-right.png
+            ${{ runner.temp }}/proof/*/large-choice.png
+            ${{ runner.temp }}/proof/*/large-dictate.png
