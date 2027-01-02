@@ -31,6 +31,14 @@ class TestGrid(unittest.TestCase):
         home.start()
         self.addCleanup(home.stop)
 
+    def test_parakeet_fine_tunes_do_not_vote_on_each_others_references(self):
+        family = grid.family("parakeet-v3-coreml")
+        for system in ("ribbon-1", "ribbon-1-coreml", "ribbon-1-coreml-clean",
+                       "transcribepsy2", "transcribepsy2-clean", "transcribepsy2-coreml"):
+            with self.subTest(system=system):
+                self.assertEqual(grid.family(system), family)
+        self.assertNotEqual(grid.family("cohere-transcribe-2-coreml"), family)
+
     def test_fluid_audio_sends_the_right_model_folder_and_prompt(self):
         # A real helper takes its weights directory at launch, then the arm and
         # prompt on stdin. In particular, both sizes of Cohere can use fp16.

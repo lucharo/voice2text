@@ -1889,7 +1889,7 @@ def family(system: str) -> str:
     """parakeet-v3, its fine-tunes and its low-bit retrains (Ultra, Redux, Phonon-2) are
     one family; so are the two Qwen3-ASR builds."""
     head = system.split("-")[0]
-    return "parakeet" if head in ("phonon", "bark") else head
+    return "parakeet" if head in ("phonon", "bark", "ribbon", "transcribepsy2") else head
 
 
 def incomplete_cells(set_name: str) -> dict[str, tuple[int, int]]:

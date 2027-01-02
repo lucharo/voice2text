@@ -53,7 +53,9 @@ clips but faster on the Spanish ones. December's full Cohere Transcribe 2 made t
 
 [Compare the five models and their paired intervals](images/speech-frontier-2027-01.png).
 These are warm transcription times on an M1 Max with audio already in memory, not startup, cleanup,
-time to paste or iPhone measurements. The error rate gives equal weight to LibriSpeech clean,
+time to paste or iPhone measurements. Parakeet ran through Python and the other timed models
+through Swift FluidAudio, so the comparison includes decoder differences as well as model weights.
+The error rate gives equal weight to LibriSpeech clean,
 LibriSpeech other and FLEURS Spanish, with 150 clips each.
 
 **Telegram's TinyASR fit in 39.1 MB of model files**, including speech detection, but had a 7.15%
