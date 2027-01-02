@@ -17,7 +17,7 @@ the 22 dictation apps [Voice Arena publishes](https://voicearena.com/dictation-b
 
 <div class="v2t-lb" data-v2t-leaderboard data-source="../assets/dictation-leaderboard.json" markdown="0"><p class="bench-loading" role="status">Loading the leaderboard…</p></div>
 
-- **v2t's default (Parakeet v3) leaves 46% of drafts needing no edit, 48% with its cleanup.** The most
+- **Parakeet v3 leaves 46% of drafts needing no edit, 48% with the earlier Qwen3.5 0.8B cleanup.** The most
   accurate model we measured, Cohere Transcribe 2 (2B, not a v2t option), reaches 65% with its own clean mode.
 - **21 of the 22 apps score higher than v2t's default on drafts needing no edit**, and 17 higher than Cohere Transcribe 2;
   Superwhisper (S2) leads at 90%, Wispr Flow (Canto-2) has 87% and Apple Dictation 35%. On characters edited, 10 of the 22 need fewer edits
@@ -43,6 +43,37 @@ line joins the open-source best trade-offs and the dashed line the closed-source
 Data: [`dictation-leaderboard.json`](assets/dictation-leaderboard.json), written by
 `utils/asr_grid/leaderboard.py site`; method and the full table in
 [Dictation leaderboard](https://github.com/lucharo/voice2text/blob/main/utils/asr_grid/README.md#dictation-leaderboard).
+
+## Speech and cleanup on the same clips (2 January 2027) { #speech-january }
+
+**TranscribePsy2 made fewer word errors than Parakeet v3** on 450 public English and Spanish clips:
+2.79% against 3.08%. Its median transcription took 90 ms against 78 ms. It was slower on the English
+clips but faster on the Spanish ones. December's full Cohere Transcribe 2 made the fewest errors
+(2.38%) but took about a second per clip.
+
+[Compare the five models and their paired intervals](images/speech-frontier-2027-01.png).
+These are warm transcription times on an M1 Max with audio already in memory, not startup, cleanup,
+time to paste or iPhone measurements. Parakeet ran through Python and the other timed models
+through Swift FluidAudio, so the comparison includes decoder differences as well as model weights.
+The error rate gives equal weight to LibriSpeech clean,
+LibriSpeech other and FLEURS Spanish, with 150 clips each.
+
+**Telegram's TinyASR fit in 39.1 MB of model files**, including speech detection, but had a 7.15%
+word error rate. A spelling hint helped it get 16 of 24 invented names right, up from 6 without a
+hint, in a test with two synthetic voices. Storage tells us neither how much memory it needs nor
+whether it fits in an iPhone keyboard. We have no comparable time or memory measurement for it.
+
+**Could one pass replace a separate editor?** On the 151 Voice Arena clips, Cohere 2 clean matched
+51 intended texts, Nano clean 47 and Parakeet with the fine-tuned 0.8B editor 43. Neither clean
+mode had a clear advantage over the editor. Giving Qwen3-ASR editing instructions increased word
+edits from 391 to 406.
+
+Here a match means the same words in order after normalisation. Unlike the [judge scores](#dictation-leaderboard),
+this test cannot tell whether a differently worded draft is just as good or its formatting is right.
+See the [dictation and name results](images/speech-accuracy-2027-01.png),
+[public counts and intervals](assets/speech-accuracy-2027-01.json) and
+[method](https://github.com/lucharo/voice2text/blob/main/utils/asr_grid/README.md#public-comparison-2-january-2027).
+These tests do not change the [models available in the app](reference/config.md#transcription-backends).
 
 ## Mac speech model intake notebook { #marimo-notebook }
 
@@ -115,12 +146,13 @@ Each point is one model: word errors against the wait after you let go, on 300 E
 35 s, on one M4 Pro. Hollow points are before 13 December, filled points after. The line joins the best
 trade-offs: nothing to its lower left exists.
 
-![Word errors against the wait after you let go for 17 speech models on an M4 Pro. Parakeet v3 on Core ML, the default, moves from 47 to 31 ms with the same 2.78% word errors; Bark 3.0 Pro moves from 72 to an estimated 36 ms at 2.68%. Cohere Transcribe 2B (1.77%, 175 ms) and Parakeet Unified (2.12%, 184 ms) are the most accurate. Every point is labelled with its name, word errors and wait.](images/speech-frontier-wait-2026-12.png)
+![Word errors against the wait after you let go for 17 speech models on an M4 Pro. Parakeet v3 on Core ML, the default, moves from 47 to 31 ms with the same 2.78% word errors; Bark 3.0 Pro moves from 72 to an estimated 36 ms at 2.68%. Cohere Transcribe 03-2026 (2B, 1.77%, 175 ms) and Parakeet Unified (2.12%, 184 ms) are the most accurate. Every point is labelled with its name, word errors and wait.](images/speech-frontier-wait-2026-12.png)
 
 - **The default's wait fell from 47 to 31 ms**, with identical text on all 450 clips, Spanish included.
   The two v2t versions ran clip by clip in one process. On the Spanish clips, 136 of 150 of which run
   past the new 8 s window, the wait barely moved (0.98 of before).
-- **More accuracy still costs about six times the wait.** Cohere Transcribe 2B (not a v2t option) and
+- **More accuracy still costs about six times the wait.** The chart's “Cohere Transcribe 2B” is the March model
+  (`cohere-transcribe-03-2026`), not December's Cohere Transcribe 2. The March model and
   Parakeet Unified make a quarter to a third fewer errors, at 175 to 184 ms and 4 to 6.5 times the disk. Most other
   gaps are smaller than each model's own 95% range, too close to call from this chart.
 - **Bark 3.0 Pro's after point is an estimate**: its October wait on this Mac times the ratio #341

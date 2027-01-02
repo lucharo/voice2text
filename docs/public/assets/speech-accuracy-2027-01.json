@@ -1,0 +1,442 @@
+{
+  "info": {
+    "intervals": "[estimate, low, high], 95% paired clip bootstrap, 2000 draws, seed 20260929. WER in percent, gaps in percentage points. Set gap = TinyASR minus Parakeet. Means equally weight ls-clean, ls-other and fleurs-es. Top-level gaps = TinyASR minus each named system on that mean. Voice Arena set WER uses spoken words.",
+    "comparisons": "In proxy, subtract the nested system from its parent. Wins and losses count clips with an exact match for only the parent or only the comparator. Changed counts differing output strings before normalisation.",
+    "proxy": "Exact = number of the 151 public Voice Arena clips whose normalised output words exactly match the normalised intended words in order. Edits = word errors over 6673 intended words, compound merging allowed. Not a formatting or judge score.",
+    "editor": "Parakeet v3 + lucharo/v2t-cleanup-0.8B-4bit revision 937837d886600bcb5d855f8e8a01ac579c889446, casual mode with word guard, no personal vocabulary, Python MLX reference. Cohere clean arms use Core ML.",
+    "qwen": "audio / prompt = Qwen3-ASR 1.7B 8bit MLX with no system text / editing instructions. Extra tokens: min and max additional prompt tokens. Replicated: matches between a stopped 100-clip prefix and the uninterrupted rerun; only the latter scored.",
+    "hints": "Rows Samantha, Daniel. Columns absent, correct, wrong hint. Each out of 12. Case-insensitive whole-name spelling. Gain in points resampled over names, keeping both voices paired. Intrusions = wrong hint inserted.",
+    "tiny": "Telegram TinyASR en-es-it-pt INT4 with Silero, 39127672 bytes for both models, known language. No timing or memory data."
+  },
+  "sets": {
+    "ls-clean": {
+      "n": 150,
+      "words": 3100,
+      "errors": {
+        "parakeet-v3-coreml": 53,
+        "cohere-transcribe-2-nano-coreml": 45,
+        "cohere-transcribe-2-coreml": 38,
+        "transcribepsy2-coreml": 50,
+        "tiny": 163
+      },
+      "gap": [
+        3.5483870967741935,
+        2.7078143900362885,
+        4.456654645072031
+      ],
+      "wer_pct": {
+        "parakeet-v3-coreml": [
+          1.7096774193548387,
+          1.0304807126760378,
+          2.509859518899629
+        ],
+        "cohere-transcribe-2-nano-coreml": [
+          1.4516129032258065,
+          0.7871311994296637,
+          2.243051245219221
+        ],
+        "cohere-transcribe-2-coreml": [
+          1.2258064516129032,
+          0.6121878436227083,
+          1.993828724631741
+        ],
+        "transcribepsy2-coreml": [
+          1.6129032258064515,
+          0.9244294449279242,
+          2.4724691851287295
+        ],
+        "tiny": [
+          5.258064516129032,
+          4.0946873798231,
+          6.524641807251251
+        ]
+      }
+    },
+    "ls-other": {
+      "n": 150,
+      "words": 2657,
+      "errors": {
+        "parakeet-v3-coreml": 109,
+        "cohere-transcribe-2-nano-coreml": 87,
+        "cohere-transcribe-2-coreml": 72,
+        "transcribepsy2-coreml": 101,
+        "tiny": 283
+      },
+      "gap": [
+        6.548739179525781,
+        5.073966470115558,
+        8.11571931589537
+      ],
+      "wer_pct": {
+        "parakeet-v3-coreml": [
+          4.102371095220173,
+          3.2857273757163794,
+          5.027383981136977
+        ],
+        "cohere-transcribe-2-nano-coreml": [
+          3.2743695897628906,
+          2.3511091036568037,
+          4.361463432725114
+        ],
+        "cohere-transcribe-2-coreml": [
+          2.709823108769289,
+          2.014383122371927,
+          3.4974957102994524
+        ],
+        "transcribepsy2-coreml": [
+          3.801279638690252,
+          2.9140864192717593,
+          4.763987303090324
+        ],
+        "tiny": [
+          10.651110274745953,
+          8.850345733961797,
+          12.668216146801115
+        ]
+      }
+    },
+    "fleurs-es": {
+      "n": 150,
+      "words": 4143,
+      "errors": {
+        "parakeet-v3-coreml": 142,
+        "cohere-transcribe-2-nano-coreml": 150,
+        "cohere-transcribe-2-coreml": 133,
+        "transcribepsy2-coreml": 123,
+        "tiny": 229
+      },
+      "gap": [
+        2.0999275887038378,
+        1.3526875857977814,
+        2.946452850373076
+      ],
+      "wer_pct": {
+        "parakeet-v3-coreml": [
+          3.4274680183441952,
+          2.6354022477580195,
+          4.267787727518979
+        ],
+        "cohere-transcribe-2-nano-coreml": [
+          3.6205648081100654,
+          2.6771221756562893,
+          4.610660867152522
+        ],
+        "cohere-transcribe-2-coreml": [
+          3.210234129857591,
+          2.2645801854476177,
+          4.214683229526209
+        ],
+        "transcribepsy2-coreml": [
+          2.9688631426502536,
+          2.2889932562620423,
+          3.655928440225177
+        ],
+        "tiny": [
+          5.527395607048033,
+          4.600771600208416,
+          6.5478363780559805
+        ]
+      }
+    },
+    "voicearena": {
+      "n": 151,
+      "words": 6914,
+      "errors": {
+        "parakeet-v3-coreml": 178,
+        "cohere-transcribe-2-nano-coreml": 148,
+        "cohere-transcribe-2-coreml": 119,
+        "transcribepsy2-coreml": 158,
+        "tiny": 399
+      },
+      "gap": [
+        3.196413074920451,
+        2.4723481336959177,
+        3.982037845892884
+      ],
+      "wer_pct": {
+        "parakeet-v3-coreml": [
+          2.5744865490309516,
+          2.110093965174235,
+          3.114898685207544
+        ],
+        "cohere-transcribe-2-nano-coreml": [
+          2.1405843216661844,
+          1.6930337379989921,
+          2.626189298370733
+        ],
+        "cohere-transcribe-2-coreml": [
+          1.7211455018802428,
+          1.2628624131633566,
+          2.191095053206787
+        ],
+        "transcribepsy2-coreml": [
+          2.28521839745444,
+          1.7896344374778734,
+          2.7760952623889157
+        ],
+        "tiny": [
+          5.770899623951403,
+          4.980255891817839,
+          6.686827529223866
+        ]
+      }
+    }
+  },
+  "means": {
+    "parakeet-v3-coreml": 3.0798388443064026,
+    "cohere-transcribe-2-nano-coreml": 2.7821824336995875,
+    "cohere-transcribe-2-coreml": 2.381954563413261,
+    "transcribepsy2-coreml": 2.794348669048986,
+    "tiny": 7.14552346597434
+  },
+  "gaps": {
+    "parakeet-v3-coreml": [
+      4.065684621667938,
+      3.4439803577487713,
+      4.673268631626773
+    ],
+    "cohere-transcribe-2-nano-coreml": [
+      4.363341032274752,
+      3.7079695642498685,
+      4.982077436296632
+    ],
+    "cohere-transcribe-2-coreml": [
+      4.7635689025610795,
+      4.079236812982114,
+      5.440325593484945
+    ],
+    "transcribepsy2-coreml": [
+      4.3511747969253545,
+      3.7739357600897483,
+      4.937575496042572
+    ]
+  },
+  "hints": {
+    "hits": [
+      [
+        3,
+        7,
+        3
+      ],
+      [
+        3,
+        9,
+        3
+      ]
+    ],
+    "intrusions": 0,
+    "gain": [
+      41.66666666666667,
+      20.833333333333336,
+      62.5
+    ]
+  },
+  "intended_words": 6673,
+  "extra_tokens": [
+    46,
+    46
+  ],
+  "replicated": 100,
+  "proxy": {
+    "parakeet-v3-coreml": {
+      "exact": 35,
+      "edits": 462,
+      "empty": 0
+    },
+    "cohere-transcribe-2-nano-coreml": {
+      "exact": 45,
+      "edits": 422,
+      "empty": 0
+    },
+    "cohere-transcribe-2-coreml": {
+      "exact": 48,
+      "edits": 379,
+      "empty": 0
+    },
+    "transcribepsy2-coreml": {
+      "exact": 39,
+      "edits": 457,
+      "empty": 0
+    },
+    "tiny": {
+      "exact": 22,
+      "edits": 610,
+      "empty": 0,
+      "editor": {
+        "exact_gap": [
+          -13.90728476821192,
+          -19.867549668874172,
+          -7.9470198675496695
+        ],
+        "edits_gap": [
+          3.4167540836205608,
+          2.6612367828587007,
+          4.219950158878655
+        ],
+        "wins": 3,
+        "losses": 24,
+        "changed": 137
+      }
+    },
+    "editor": {
+      "exact": 43,
+      "edits": 382,
+      "empty": 0,
+      "parakeet-v3-coreml": {
+        "exact_gap": [
+          5.298013245033113,
+          1.3245033112582782,
+          9.271523178807946
+        ],
+        "edits_gap": [
+          -1.1988610819721266,
+          -1.7004168173554906,
+          -0.7792588717065394
+        ],
+        "wins": 9,
+        "losses": 1,
+        "changed": 52
+      }
+    },
+    "audio": {
+      "exact": 47,
+      "edits": 391,
+      "empty": 0,
+      "editor": {
+        "exact_gap": [
+          2.6490066225165565,
+          -3.9735099337748347,
+          9.933774834437086
+        ],
+        "edits_gap": [
+          0.13487187172186424,
+          -0.41449746547504746,
+          0.7519934480679756
+        ],
+        "wins": 16,
+        "losses": 12,
+        "changed": 133
+      }
+    },
+    "prompt": {
+      "exact": 44,
+      "edits": 406,
+      "empty": 0,
+      "audio": {
+        "exact_gap": [
+          -1.9867549668874174,
+          -4.635761589403973,
+          0.0
+        ],
+        "edits_gap": [
+          0.22478645286977372,
+          0.028405071363089618,
+          0.4354177225246213
+        ],
+        "wins": 0,
+        "losses": 3,
+        "changed": 54
+      },
+      "editor": {
+        "exact_gap": [
+          0.6622516556291391,
+          -5.960264900662252,
+          7.28476821192053
+        ],
+        "edits_gap": [
+          0.35965832459163793,
+          -0.19522556040712186,
+          0.9613421638713407
+        ],
+        "wins": 13,
+        "losses": 12,
+        "changed": 131
+      }
+    },
+    "cohere-transcribe-2-coreml-clean": {
+      "exact": 51,
+      "edits": 359,
+      "empty": 0,
+      "cohere-transcribe-2-coreml": {
+        "exact_gap": [
+          1.9867549668874174,
+          0.0,
+          3.990066225165473
+        ],
+        "edits_gap": [
+          -0.29971527049303165,
+          -0.47876710109987203,
+          -0.13703795929473503
+        ],
+        "wins": 3,
+        "losses": 0,
+        "changed": 11
+      },
+      "cohere-transcribe-2-nano-coreml-clean": {
+        "exact_gap": [
+          2.6490066225165565,
+          0.6622516556291391,
+          5.298013245033113
+        ],
+        "edits_gap": [
+          -0.7043308856586242,
+          -1.0581419600726711,
+          -0.39719126964859414
+        ],
+        "wins": 4,
+        "losses": 0,
+        "changed": 89
+      },
+      "editor": {
+        "exact_gap": [
+          5.298013245033113,
+          -1.3245033112582782,
+          11.920529801324504
+        ],
+        "edits_gap": [
+          -0.34467256106698635,
+          -0.862162263024332,
+          0.2245194266358095
+        ],
+        "wins": 17,
+        "losses": 9,
+        "changed": 132
+      }
+    },
+    "cohere-transcribe-2-nano-coreml-clean": {
+      "exact": 47,
+      "edits": 406,
+      "empty": 0,
+      "cohere-transcribe-2-nano-coreml": {
+        "exact_gap": [
+          1.3245033112582782,
+          0.0,
+          3.3112582781456954
+        ],
+        "edits_gap": [
+          -0.23977221639442528,
+          -0.41175699053728093,
+          -0.08123344952055131
+        ],
+        "wins": 2,
+        "losses": 0,
+        "changed": 12
+      },
+      "editor": {
+        "exact_gap": [
+          2.6490066225165565,
+          -3.3112582781456954,
+          9.271523178807946
+        ],
+        "edits_gap": [
+          0.35965832459163793,
+          -0.2198661497466011,
+          0.9918700134281514
+        ],
+        "wins": 14,
+        "losses": 10,
+        "changed": 133
+      }
+    }
+  }
+}

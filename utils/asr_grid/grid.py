@@ -188,7 +188,16 @@ SYSTEMS = {
         "FluidInference/parakeet-tdt-0.6b-v3-coreml",
         "offline",
     ),
-    # ...and through v2t's own decode written in Swift (utils/swift_engine, #370): the
+    # NeMo reference checkpoints, from local files only.
+    "ribbon-1": ("nemo", "OpenWhispr/ribbon-1", "offline"),
+    "transcribepsy2": ("nemo", "qvac/TranscribePsy2-0.6B", "offline"),
+    "transcribepsy2-clean": ("nemo", "qvac/TranscribePsy2-0.6B#clean", "offline"),
+    # Parakeet v3 fine-tunes. Ribbon's two archives contain distinct, pre-folded
+    # weights, not a prompt switch. TranscribePsy2's Core ML export is verbatim only.
+    "ribbon-1-coreml": ("fluidaudio", "OpenWhispr/ribbon-1", "offline"),
+    "ribbon-1-coreml-clean": ("fluidaudio", "OpenWhispr/ribbon-1#transcript=clean", "offline"),
+    "transcribepsy2-coreml": ("fluidaudio", "Landgrafchik/transcribepsy2-0.6b-coreml", "offline"),
+    # Parakeet v3 through v2t's own decode in Swift (utils/swift_engine, #370): the
     # same cuts, windows and greedy decoding as parakeet-v3-coreml, without Python
     "parakeet-v3-swift": (
         "swift-engine",
@@ -232,7 +241,13 @@ SYSTEMS = {
     "cohere-transcribe-2-nano-clean": ("transformers", "CohereLabs/cohere-transcribe-2.0-nano#clean", "offline"),
     "cohere-transcribe-2": ("transformers", "CohereLabs/cohere-transcribe-2.0", "offline"),
     "cohere-transcribe-2-clean": ("transformers", "CohereLabs/cohere-transcribe-2.0#clean", "offline"),
-    # ...and FluidInference's Core ML port of it through FluidAudio's CoherePipeline
+    "cohere-transcribe-2-coreml": (
+        "fluidaudio", "FluidInference/cohere-transcribe-2.0-coreml#precision=f16", "offline",
+    ),
+    "cohere-transcribe-2-coreml-clean": (
+        "fluidaudio", "FluidInference/cohere-transcribe-2.0-coreml#precision=f16&transcript=clean", "offline",
+    ),
+    # FluidInference's Core ML port of Nano through FluidAudio's CoherePipeline
     # (fa_helper), encoder and decoder on the Neural Engine, as an iPhone would run it:
     # the INT8 encoder (q8/, 345 MB) a phone would ship, and the fp16 one (f16/, 685 MB);
     # both with the fp16 decoder, told the clip's language, verbatim
@@ -1037,6 +1052,15 @@ SWIFT_ENGINE = Path(
 )
 NEMOTRON_UNIFIED_DIR = EVAL / "grid-models/nemotron-unified-coreml/coreml"
 COHERE_NANO_DIR = EVAL / "grid-models/cohere-transcribe-2-nano-coreml"
+# Exact repo keys: a new Cohere must not silently benchmark Nano (or vice versa).
+FLUID_ARMS = {
+    "FluidInference/nemotron-labs-unified-asr-0.6b-coreml": "nemotron",
+    "FluidInference/parakeet-tdt-0.6b-v3-coreml": "parakeet-v3",
+    "FluidInference/cohere-transcribe-2.0-nano-coreml": "cohere-nano",
+    "FluidInference/cohere-transcribe-2.0-coreml": "cohere-2",
+    "Landgrafchik/transcribepsy2-0.6b-coreml": "transcribepsy2",
+    "OpenWhispr/ribbon-1": "ribbon-1",
+}
 
 
 class FluidAudio:
@@ -1049,7 +1073,7 @@ class FluidAudio:
     80 ms frames), `transcript` (Cohere's `clean` mode; unset = verbatim). A Parakeet
     repo runs FluidAudio's Parakeet v3 (Encoder_v2, int8)
     from FluidAudio's own folder, the files v2t's `parakeet-coreml` reads; a Cohere
-    repo runs Cohere Transcribe 2 Nano from COHERE_NANO_DIR/<precision> (q8, f16). Timings
+    repo runs Transcribe 2 or Nano from its own <precision> folder (q8, f16). Timings
     are the helper's: the decode with the audio already in memory, as
     ParakeetCoreML times it; memory is the helper's peak physical footprint.
     """
@@ -1062,9 +1086,7 @@ class FluidAudio:
             raise SystemExit(f"no {self.helper}: swift build -c release --package-path {self.package}")
         repo, _, opts = repo.partition("#")
         self.opts = dict(kv.split("=", 1) for kv in opts.split("&") if kv)
-        self.arm = (
-            "parakeet-v3" if "parakeet" in repo else "cohere-nano" if "cohere" in repo else "nemotron"
-        )
+        self.arm = FLUID_ARMS[repo]
         self.mode = mode
         self.uses_mlx = False
         self.external_memory = True  # model and buffers live in fa-helper, not Python
@@ -1081,14 +1103,22 @@ class FluidAudio:
         )
 
     def _arguments(self) -> list:
+        models = EVAL / "grid-models"
+        if self.arm == "nemotron":
+            return ["--nemotron-dir", NEMOTRON_UNIFIED_DIR]
+        if self.arm == "cohere-nano":
+            return ["--cohere-dir", COHERE_NANO_DIR]
+        if self.arm == "cohere-2":
+            return ["--cohere-dir", models / "cohere-transcribe-2-coreml"]
+        if self.arm == "ribbon-1":
+            clean = self.opts.get("transcript") == "clean"
+            return ["--parakeet-dir", models / ("ribbon-1-coreml-clean" if clean else "ribbon-1-coreml")]
+        if self.arm == "transcribepsy2":
+            return ["--parakeet-dir", models / "transcribepsy2-coreml"]
         sys.path.insert(0, str(REPO))
-        from v2t.coreml import COREML_DIR, model_folder
+        from v2t.coreml import model_folder
 
-        # Parakeet v3's files where v2t finds them: FluidAudio's folder, else the
-        # Hugging Face cache (offline here, see HF_HUB_OFFLINE above)
-        parakeet = model_folder() if self.arm == "parakeet-v3" else COREML_DIR
-        return ["--nemotron-dir", NEMOTRON_UNIFIED_DIR, "--parakeet-dir", parakeet,
-                "--cohere-dir", COHERE_NANO_DIR]
+        return ["--parakeet-dir", model_folder()]
 
     def _ask(self, path: str, lang: str, retry: bool = True) -> dict:
         request = {"arm": self.arm, "path": path, "mode": self.mode, "lang": lang, **self.opts}
@@ -1301,6 +1331,41 @@ class Bark:
         ).text.strip()
 
 
+class NeMoTDT:
+    """CPU accuracy references, not app timings. See README for the reviewed Psy2 loader."""
+
+    uses_mlx = False
+
+    def __init__(self, repo: str, mode: str):
+        from nemo.collections.asr.models import ASRModel
+
+        repo, _, flag = repo.partition("#")
+        name = repo.split("/")[-1]
+        checkpoint = EVAL / "grid-models" / name / f"{name}.nemo"
+        # Tether's loader treats a missing path as a Hub repo. Fail locally instead.
+        if not checkpoint.is_file():
+            raise FileNotFoundError(checkpoint)
+        if repo == "qvac/TranscribePsy2-0.6B":
+            import transcribepsy2
+
+            self.model = transcribepsy2.load(str(checkpoint), map_location="cpu", clean_mode=flag == "clean")
+        else:
+            self.model = ASRModel.restore_from(str(checkpoint), map_location="cpu").eval()
+        decoding = self.model.cfg.decoding
+        decoding.strategy = "greedy_batch"
+        self.model.change_decoding_strategy(decoding, verbose=False)
+
+    def run(self, clip: dict) -> dict:
+        audio = load_audio(clip["path"])
+        t0 = time.perf_counter()
+        text = self.decode(audio)
+        return {"offline": text, "offline_s": time.perf_counter() - t0}
+
+    def decode(self, audio: np.ndarray) -> str:
+        result = self.model.transcribe(audio, batch_size=1, return_hypotheses=True, verbose=False)
+        return result[0].text.strip()
+
+
 class CohereTransformers:
     """Cohere Transcribe 2 through transformers (its code is on transformers' main branch,
     Dec 2026) on PyTorch's MPS device, as the model card runs it: told each clip's
@@ -1352,6 +1417,7 @@ class CohereTransformers:
 RUNTIMES = {
     "bark": Bark,
     "transformers": CohereTransformers,
+    "nemo": NeMoTDT,
     "fermion": Fermion,
     "fluidaudio": FluidAudio,
     "parakeet-mlx": ParakeetMLX,
@@ -1823,7 +1889,7 @@ def family(system: str) -> str:
     """parakeet-v3, its fine-tunes and its low-bit retrains (Ultra, Redux, Phonon-2) are
     one family; so are the two Qwen3-ASR builds."""
     head = system.split("-")[0]
-    return "parakeet" if head in ("phonon", "bark") else head
+    return "parakeet" if head in ("phonon", "bark", "ribbon", "transcribepsy2") else head
 
 
 def incomplete_cells(set_name: str) -> dict[str, tuple[int, int]]:

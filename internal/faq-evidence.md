@@ -636,6 +636,69 @@ The iPhone app moved to FluidAudio 0.18.8 on 2026-12-23, with a newer Nano decod
 
 _Created: 2026-12-22 · Verified: 2026-12-23 against `~/.v2t/eval/grid/results/own-voice` and `own-voice-pieces` (with its `fluidaudio-0.18.8` folder) on Max._
 
+## Can a speech model use a dictionary and clean up as it transcribes?
+
+**Short answer:** Cohere Transcribe 2 and Nano can drop fillers and repetitions in the same pass,
+but neither accepts a dictionary or a free-text prompt. Word hints favour a spelling that fits the
+sound. They do not instruct a model to rewrite a sentence. A text input alone does not prove that
+an ASR model follows editing instructions, either.
+
+### Is clean mode particular to Cohere? How does it work?
+
+No. The difference is **where the choice enters**. An encoder turns the recording into a sequence
+of sound features. A decoder uses those features to decide what text to write.
+
+- **Choose a mode before the first word.** Cohere Transcribe 2 and Nano use a FastConformer
+  encoder and a Transformer decoder. The [full](https://huggingface.co/CohereLabs/cohere-transcribe-2.0/blob/main/chat_template.jinja)
+  and [Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano/blob/main/chat_template.jinja)
+  templates put `<|clean|>` or `<|verbatim|>` in the decoder's starting sequence. Same weights,
+  different next-word predictions. The decoder can skip a hesitation without ever writing it.
+- **Change the recogniser's weights.** Parakeet v3's transducer predicts both a piece of text and
+  how far to advance through the audio. Its relatives can learn to skip false starts too.
+  [Psy2's loader](https://huggingface.co/qvac/TranscribePsy2-0.6B/blob/262713ce81f8284619a16847a53c98554b07ee4c/transcribepsy2.py#L46-L68)
+  folds small learned changes into the encoder and prediction layers. [Ribbon](https://huggingface.co/OpenWhispr/ribbon-1)
+  also ships a version with those changes already applied. Neither needs a second text editor.
+- **Supply context.** [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-1.7B/blob/main/config.json)
+  pairs an audio encoder with a Qwen language model. The reference code accepts text alongside
+  audio. That differs from **phrase hints** and from a clean switch. [TinyASR's English/Spanish pack](https://huggingface.co/TelegramMessenger/TinyASR/blob/main/checkpoints/float32/en-es-it-pt/config.json)
+  uses a Zipformer and a transducer. Its optional second look uses more audio context, not a text editor.
+- **Edit a completed draft.** When enabled, [v2t's default Mac cleanup](https://huggingface.co/lucharo/v2t-cleanup-0.8B-4bit)
+  reads text, not audio. It is a Qwen3.5 model fine-tuned for dictation, not Qwen3-ASR.
+  Keeping the draft lets the app compare what the editor changed. With only clean output,
+  a dropped word is harder to spot. Removing a stutter and preserving an emphatic repetition
+  are distinct tests.
+
+| Model | Input beyond audio | Built-in cleanup | What v2t uses |
+|---|---|---|---|
+| [Telegram TinyASR](https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/src/context.rs) | One language; its decoder can extract and favour phrases from text | Punctuation, not a clean mode | Not in the app |
+| [Parakeet v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | Audio only; a decoder can favour words | No | [Mac decoder](../engine/Sources/V2TMac/Parakeet.swift) favours dictionary terms by default; [iPhone](../ios/Packages/V2TSpeech/Sources/V2TSpeech/ParakeetBackend.swift) passes audio |
+| [Bark 3.0 Pro](../engine/Sources/V2TMac/Parakeet.swift) | Audio only in this port | No; Bark Clean is a different model | Mac receives only the winning token, not alternatives to favour |
+| [Nemotron Unified](../ios/Packages/V2TSpeech/Sources/V2TSpeech/NemotronBackend.swift) | Language in this port | No clean switch here | iPhone sets the language |
+| [Cohere Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | Language and transcript mode only | Yes | [Mac](../engine/Sources/V2TMac/CohereNano.swift) and [iPhone](../ios/Packages/V2TSpeech/Sources/V2TSpeech/CohereNanoBackend.swift) use verbatim |
+| [TranscribePsy2](https://huggingface.co/qvac/TranscribePsy2-0.6B) | Audio in the tested port | Optional NeMo adapter | Not in the app; the [Core ML export](https://huggingface.co/Landgrafchik/transcribepsy2-0.6b-coreml) omits the adapter |
+| [Ribbon 1](https://huggingface.co/OpenWhispr/ribbon-1) | Audio in the tested port | Separate clean weights | Not in the app; the grid loads one version at a time |
+| [Qwen3-ASR 1.7B](https://github.com/QwenLM/Qwen3-ASR/blob/7c6daf77a2421100f5fb066495372c00129d39ff/qwen_asr/inference/qwen3_asr.py#L448-L461) | Free text in the reference implementation's system message | No dedicated clean switch; the editing prompt tested below increased word edits | [Mac MLX](../engine/mlx/Sources/V2TMLXSpeech/QwenSpeech.swift) passes audio only |
+| [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | Language and transcript mode only | Yes | Not in the app; the [Core ML benchmark](../utils/asr_grid/fa_helper/Sources/main.swift) can select either mode |
+
+Dictionary replacements in [the Mac transcriber](../engine/Sources/V2TCommands/Transcriber.swift)
+are a separate text step. The [Voice Arena comparison below](#how-does-cohere-transcribe-2-nano-do-on-voice-arenas-dictation-edits-and-which-dictation-setup-scores-best)
+used the earlier Qwen3.5 0.8B cleanup model, not the [current fine-tune](../docs/public/reference/config.md#cleanup-models).
+
+### Did phrase hints or editing instructions help?
+
+**TinyASR's hints helped spelling. Qwen3-ASR's editing instructions did not help this time.**
+On two synthetic voices reading 12 invented names, TinyASR got 16 of 24 spellings right with the
+correct title and 6 with no title. The wrong title also gave 6, with no wrong title inserted.
+On 151 public Voice Arena clips, Qwen3-ASR needed 406 word edits with instructions and 391 without.
+
+Full Cohere 2 clean matched 51 intended texts, Nano clean 47 and Parakeet with the fine-tuned
+editor 43. The paired intervals for both clean modes against the editor include zero. These are
+exact matches after word normalisation, not a judge's opinion of what can be sent unchanged.
+See the [paired comparisons and prompt](../utils/asr_grid/README.md#public-comparison-2-january-2027)
+and [public counts](../docs/public/assets/speech-accuracy-2027-01.json).
+
+_Created: 2026-12-31 · Updated: 2027-01-02 · Verified: 2027-01-02 against the linked sources and public comparison._
+
 ## How does Cohere Transcribe 2 Nano do on Voice Arena's dictation edits, and which dictation setup scores best?
 
 **Short answer:** On Voice Arena's 151 public Dictation Bench clips, judged by their AMEND judge
