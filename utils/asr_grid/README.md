@@ -43,6 +43,95 @@ Not in the grid, because no MLX runtime runs them faithfully today (2026-09-29):
   same 28 s LibriSpeech clip). mlx-audio's Nemotron session expects the multilingual prompt layer,
   so `nemotron-3.5-stream` is the cache-aware candidate.
 
+## Public comparison (2 January 2027)
+
+[Accuracy against wait](../../docs/public/images/speech-frontier-2027-01.png) ·
+[Dictation and spelling hints](../../docs/public/images/speech-accuracy-2027-01.png) ·
+[January accuracy data](../../docs/public/assets/speech-accuracy-2027-01.json)
+
+### Transcription
+
+Word errors against the spoken transcript, by set. Divide each count by the word count in its
+heading, then average the **three rates**, not the counts. The gap is model minus Parakeet in
+percentage points, with a paired 95% interval. Negative means fewer errors.
+
+| Model | LS clean / 3,100 | LS other / 2,657 | ES / 4,143 | Mean WER | Gap vs Parakeet | Median ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Parakeet v3 | 53 | 109 | 142 | 3.08% | reference | 78 |
+| TranscribePsy2 | 50 | 101 | 123 | 2.79% | −0.29 (−0.53 to −0.06) | 90 |
+| Ribbon 1 | 49 | 110 | 133 | 2.98% | −0.10 (−0.35 to +0.14) | 109 |
+| Cohere Transcribe 2 Nano | 45 | 87 | 150 | 2.78% | −0.30 (−0.66 to +0.08) | 312 |
+| Cohere Transcribe 2 | 38 | 72 | 133 | 2.38% | −0.70 (−1.04 to −0.33) | 1,014 |
+| TinyASR | 163 | 283 | 229 | 7.15% | +4.07 (+3.44 to +4.67) | not timed |
+
+Use the [grid systems](#systems) ending in `-coreml`, verbatim, on `ls-clean`, `ls-other` and
+`fleurs-es` (150 clips each), with the [separate helper for Ribbon](#run). Parakeet ran through
+the Python Core ML backend, the other timed models through Swift FluidAudio. Cohere used the
+known language, the full model with an fp16 encoder and Nano with int8. No NeMo reference
+results enter the table. Ribbon was in the earlier five-model run, not the January JSON.
+
+Timing was a separate pass on an M1 Max, one warm model at a time, starting with audio in memory.
+For each set, bracket the other models with Parakeet and average the two Parakeet times **per clip**.
+Take the median across all 450 clips, not across set medians. All 2,700 accepted transcripts
+(including both controls) matched the accuracy runs by clip ID. On the Spanish round, discard and
+repeat any measurement that could overlap a background embedding request (51 repeats). Psy2 took
+79 ms against Parakeet's 56 ms on English but 114 against 127 ms on Spanish. The sets also differ
+in clip length. These are not app timings and exclude cleanup.
+
+### Dictation
+
+On `voicearena`, match each result by ID to the **intended** text (6,673 words), not the spoken
+reference (6,914 words). `leaderboard.proxy_summary` counts identical normalised word lists and
+scores word edits with compound merging. A different word split can cost zero edits without being
+an exact match. These are not the [judged leaderboard](#dictation-leaderboard) scores.
+
+| Path | Exact / 151 | Word edits / 6,673 |
+|---|---:|---:|
+| Parakeet v3 | 35 | 462 |
+| Parakeet v3 + fine-tuned editor | 43 | 382 |
+| TranscribePsy2 | 39 | 457 |
+| TinyASR | 22 | 610 |
+| Nano verbatim / clean | 45 / 47 | 422 / 406 |
+| Full Cohere 2 verbatim / clean | 48 / 51 | 379 / 359 |
+| Qwen3-ASR audio only / with instructions | 47 / 44 | 391 / 406 |
+
+The editor ran on Parakeet's saved drafts: Python `MLXCleanup`,
+[the fine-tuned 0.8B weights](https://huggingface.co/lucharo/v2t-cleanup-0.8B-4bit/tree/937837d886600bcb5d855f8e8a01ac579c889446),
+casual mode, word guard on, empty vocabulary. The two Cohere `-clean` systems use only the
+recogniser. Compared with the editor, full clean changed the word edit rate by −0.34 points
+(−0.86 to +0.22) and Nano clean by +0.36 (−0.22 to +0.99). Neither is a clear win. Full clean
+made fewer edits than Nano clean: −0.70 points (−1.06 to −0.40).
+
+For [Qwen3-ASR 1.7B 8-bit](https://huggingface.co/mlx-community/Qwen3-ASR-1.7B-8bit/tree/a8379a2e2f9e313c9292cdf1af4055ab56d50d55),
+compare `mlx-audio` 0.5.7 `model.generate` with `system_prompt=None` to the same audio with the
+following system text. It added 46 prompt tokens on every clip and **increased** the word edit
+rate by 0.22 points (+0.03 to +0.44). This tests one prompt, not context in general.
+
+> Transcribe the intended message. Remove hesitation sounds, false starts and accidental repetitions. Keep the final wording of self-corrections. Preserve names, numbers and all other words. Add punctuation and capitalisation. Return only the edited transcript.
+
+### TinyASR and spelling hints
+
+This was a separate file test, not a grid runtime. Use [Telegram's INT4 English, Spanish, Italian and Portuguese pack](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models)
+with `silero_vad.onnx` (39,127,672 bytes together, unpacked, excluding the executable). With the
+[pinned C API](https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/include/tinyasr.h),
+use four threads, beam four, known language and a new file per clip. Push one second of mono
+16 kHz float samples at a time, drain words after each push and after finish, respecting `join`.
+The public sets had no hints. File size does not establish peak memory or keyboard feasibility.
+
+For the synthetic check, use macOS `say` (Samantha and Daniel) to render “Please send the new
+document to NAME before lunch.” Once per name and voice, replay that same audio three ways: no
+context, the name as title via `tinyasr_file_set_context(file, title, NULL, NULL, 0)`, or the next
+name cyclically. The names, in order: Zelvoria, Tavreno, Nimvella, Corvanta, Velmora, Jasquill,
+Ravendi, Brelvix, Dovarek, Linvero, Praxolin, Tessavon. Case-insensitive whole-name hits were
+6, 16 and 6 out of 24. No wrong title appeared. The correct hint gained 41.7 points (20.8 to 62.5);
+this small test does not measure recall on natural dictation.
+
+All intervals here are percentile intervals from 2,000 paired bootstrap draws (NumPy `default_rng`,
+seed 20260929). Resample clip IDs with replacement in manifest order, keeping systems paired and
+recomputing rates from summed counts. For mean WER, draw separately within each set in table order
+with one generator, then average the rates in each draw. For hints, resample the 12 names, keeping
+both voices together. Intervals are per comparison, not adjusted for multiple comparisons.
+
 ## Clip sets
 
 `ls-clean`, `ls-other` (LibriSpeech test, openslr.org), `fleurs-es` (FLEURS es_419 test): 150

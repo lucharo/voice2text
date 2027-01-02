@@ -17,7 +17,7 @@ the 22 dictation apps [Voice Arena publishes](https://voicearena.com/dictation-b
 
 <div class="v2t-lb" data-v2t-leaderboard data-source="../assets/dictation-leaderboard.json" markdown="0"><p class="bench-loading" role="status">Loading the leaderboard…</p></div>
 
-- **v2t's default (Parakeet v3) leaves 46% of drafts needing no edit, 48% with its cleanup.** The most
+- **Parakeet v3 leaves 46% of drafts needing no edit, 48% with the earlier Qwen3.5 0.8B cleanup.** The most
   accurate model we measured, Cohere Transcribe 2 (2B, not a v2t option), reaches 65% with its own clean mode.
 - **21 of the 22 apps score higher than v2t's default on drafts needing no edit**, and 17 higher than Cohere Transcribe 2;
   Superwhisper (S2) leads at 90%, Wispr Flow (Canto-2) has 87% and Apple Dictation 35%. On characters edited, 10 of the 22 need fewer edits
@@ -43,6 +43,35 @@ line joins the open-source best trade-offs and the dashed line the closed-source
 Data: [`dictation-leaderboard.json`](assets/dictation-leaderboard.json), written by
 `utils/asr_grid/leaderboard.py site`; method and the full table in
 [Dictation leaderboard](https://github.com/lucharo/voice2text/blob/main/utils/asr_grid/README.md#dictation-leaderboard).
+
+## Speech and cleanup on the same clips (2 January 2027) { #speech-january }
+
+**TranscribePsy2 made fewer word errors than Parakeet v3** on 450 public English and Spanish clips:
+2.79% against 3.08%. Its median transcription took 90 ms against 78 ms. It was slower on the English
+clips but faster on the Spanish ones. December's full Cohere Transcribe 2 made the fewest errors
+(2.38%) but took about a second per clip.
+
+[Compare the five models and their paired intervals](images/speech-frontier-2027-01.png).
+These are warm transcription times on an M1 Max with audio already in memory, not startup, cleanup,
+time to paste or iPhone measurements. The error rate gives equal weight to LibriSpeech clean,
+LibriSpeech other and FLEURS Spanish, with 150 clips each.
+
+**Telegram's TinyASR fit in 39.1 MB of model files**, including speech detection, but had a 7.15%
+word error rate. A spelling hint helped it get 16 of 24 invented names right, up from 6 without a
+hint, in a test with two synthetic voices. Storage tells us neither how much memory it needs nor
+whether it fits in an iPhone keyboard. We have no comparable time or memory measurement for it.
+
+**Could one pass replace a separate editor?** On the 151 Voice Arena clips, Cohere 2 clean matched
+51 intended texts, Nano clean 47 and Parakeet with the fine-tuned 0.8B editor 43. Neither clean
+mode had a clear advantage over the editor. Giving Qwen3-ASR editing instructions increased word
+edits from 391 to 406.
+
+Here a match means the same words in order after normalisation. Unlike the [judge scores](#dictation-leaderboard),
+this test cannot tell whether a differently worded draft is just as good or its formatting is right.
+See the [dictation and name results](images/speech-accuracy-2027-01.png),
+[public counts and intervals](assets/speech-accuracy-2027-01.json) and
+[method](https://github.com/lucharo/voice2text/blob/main/utils/asr_grid/README.md#public-comparison-2-january-2027).
+These tests do not change the [models available in the app](reference/config.md#transcription-backends).
 
 ## Mac speech model intake notebook { #marimo-notebook }
 

@@ -677,14 +677,27 @@ of sound features. A decoder uses those features to decide what text to write.
 | [Cohere Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | Language and transcript mode only | Yes | [Mac](../engine/Sources/V2TMac/CohereNano.swift) and [iPhone](../ios/Packages/V2TSpeech/Sources/V2TSpeech/CohereNanoBackend.swift) use verbatim |
 | [TranscribePsy2](https://huggingface.co/qvac/TranscribePsy2-0.6B) | Audio in the tested port | Optional NeMo adapter | Not in the app; the [Core ML export](https://huggingface.co/Landgrafchik/transcribepsy2-0.6b-coreml) omits the adapter |
 | [Ribbon 1](https://huggingface.co/OpenWhispr/ribbon-1) | Audio in the tested port | Separate clean weights | Not in the app; the grid loads one version at a time |
-| [Qwen3-ASR 1.7B](https://github.com/QwenLM/Qwen3-ASR/blob/7c6daf77a2421100f5fb066495372c00129d39ff/qwen_asr/inference/qwen3_asr.py#L448-L461) | Free text in the reference implementation's system message | No dedicated clean switch; editing unverified | [Mac MLX](../engine/mlx/Sources/V2TMLXSpeech/QwenSpeech.swift) passes audio only |
+| [Qwen3-ASR 1.7B](https://github.com/QwenLM/Qwen3-ASR/blob/7c6daf77a2421100f5fb066495372c00129d39ff/qwen_asr/inference/qwen3_asr.py#L448-L461) | Free text in the reference implementation's system message | No dedicated clean switch; the editing prompt tested below increased word edits | [Mac MLX](../engine/mlx/Sources/V2TMLXSpeech/QwenSpeech.swift) passes audio only |
 | [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | Language and transcript mode only | Yes | Not in the app; the [Core ML benchmark](../utils/asr_grid/fa_helper/Sources/main.swift) can select either mode |
 
 Dictionary replacements in [the Mac transcriber](../engine/Sources/V2TCommands/Transcriber.swift)
 are a separate text step. The [Voice Arena comparison below](#how-does-cohere-transcribe-2-nano-do-on-voice-arenas-dictation-edits-and-which-dictation-setup-scores-best)
 used the earlier Qwen3.5 0.8B cleanup model, not the [current fine-tune](../docs/public/reference/config.md#cleanup-models).
 
-_Created: 2026-12-31 · Updated: 2026-12-31 · Verified: 2026-12-31 against the linked model cards, runtimes and app paths._
+### Did phrase hints or editing instructions help?
+
+**TinyASR's hints helped spelling. Qwen3-ASR's editing instructions did not help this time.**
+On two synthetic voices reading 12 invented names, TinyASR got 16 of 24 spellings right with the
+correct title and 6 with no title. The wrong title also gave 6, with no wrong title inserted.
+On 151 public Voice Arena clips, Qwen3-ASR needed 406 word edits with instructions and 391 without.
+
+Full Cohere 2 clean matched 51 intended texts, Nano clean 47 and Parakeet with the fine-tuned
+editor 43. The paired intervals for both clean modes against the editor include zero. These are
+exact matches after word normalisation, not a judge's opinion of what can be sent unchanged.
+See the [paired comparisons and prompt](../utils/asr_grid/README.md#public-comparison-2-january-2027)
+and [public counts](../docs/public/assets/speech-accuracy-2027-01.json).
+
+_Created: 2026-12-31 · Updated: 2027-01-02 · Verified: 2027-01-02 against the linked sources and public comparison._
 
 ## How does Cohere Transcribe 2 Nano do on Voice Arena's dictation edits, and which dictation setup scores best?
 
