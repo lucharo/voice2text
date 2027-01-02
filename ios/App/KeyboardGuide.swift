@@ -132,7 +132,7 @@ struct KeyboardGuide: View {
 
   private var illustration: some View {
     let large = typeSize.isAccessibilitySize
-    let description = page == .dictate ? explanation + " If you see a mic below the keys, it’s Apple’s." : explanation
+    let description = page == .dictate ? explanation + " If you see Apple’s mic below the keys, ignore it." : explanation
     let right = selection.keys(keeping: original).micOnRight && selection != .space
     return VStack(spacing: 0) {
       if page == .words {
@@ -156,7 +156,7 @@ struct KeyboardGuide: View {
             if right { Spacer(minLength: 0) }
             Text(selection == .space ? "Hold, then let go to dictate" : selection == .both ? "Hold space or tap" : "Tap to dictate")
             if right { Spacer().frame(width: 24) } else { Spacer() }
-            Text("Apple mic").foregroundStyle(.secondary)
+            Text("Ignore Apple’s mic").foregroundStyle(.secondary).multilineTextAlignment(.trailing)
           }.padding(.horizontal, 8)
         }
       }
@@ -190,7 +190,7 @@ struct KeyboardGuide: View {
         arrow(CGPoint(x: w * 0.74, y: 3), p(0.78, 0.032))
       case .dictate:
         let x: CGFloat = selection == .space ? 0.49 : right ? 0.78 : 0.29
-        let start: CGFloat = selection == .space ? 0.35 : right ? 0.58 : 0.23
+        let start: CGFloat = selection == .space ? 0.35 : right ? 0.45 : 0.23
         arrow(CGPoint(x: start * w, y: size.height - 3), p(x, 0.745))
         arrow(CGPoint(x: w * 0.86, y: size.height - 3), p(0.89, 0.934))
       }

@@ -32,7 +32,7 @@ import XCTest
   private func preview(_ name: String) {
     let photo = app.descendants(matching: .any)["guide.preview." + name].firstMatch
     XCTAssertTrue(photo.waitForExistence(timeout: 5), "Expected \(name) after selecting or reloading")
-    XCTAssertTrue(photo.label.contains("Apple"), photo.label)
+    XCTAssertTrue(photo.label.contains("If you see Apple’s mic below the keys, ignore it."), photo.label)
   }
 
   private func choose(_ key: String, _ name: String) {
